@@ -1,4 +1,4 @@
-"""用训练帧的近邻 MLE 估计专家维度，保留去噪器的预测噪声谱作对照。"""
+"""用训练帧的近邻 MLE 估计数据本征维度，保留去噪器的预测噪声谱作对照。"""
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -110,7 +110,7 @@ def plot_spectrum(model, train, folder):
 
 
 def estimate(model, train, folder):
-    # 展示近邻数的影响，只用 k = 10 到 20 的均值确定专家维度。
+    # 展示近邻数的影响，报告 k = 10 到 20 的估计均值。
     k = np.arange(5, 65)
     curve = pooled_mle(train, k[0], k[-1])
     value = curve[(k >= 10) & (k <= 20)].mean()
@@ -120,7 +120,7 @@ def estimate(model, train, folder):
     ax.axvspan(10, 20, alpha=.12, color='steelblue')
     ax.plot(k, curve, color='steelblue')
     ax.axhline(value, ls='--', color='coral', label=f'Mean (k = 10–20) = {value:.2f}')
-    ax.set(xlabel='Neighbors k', ylabel='Pooled MLE', title=f'Rounded estimate = {d}')
+    ax.set(xlabel='Neighbors k', ylabel='Pooled MLE', title='Training data intrinsic dimension')
     ax.legend(frameon=False)
     fig.savefig(folder / 'id_mle.png', dpi=180)
     plt.close(fig)

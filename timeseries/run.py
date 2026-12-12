@@ -1,4 +1,4 @@
-"""单帧无条件生成。用训练集近邻 MLE 确定专家维度。"""
+"""单帧无条件生成。各时间序列使用固定的专家配置。"""
 
 import torch
 
@@ -9,17 +9,16 @@ from .data import load_data
 from .dimension import estimate
 
 
-# 训练集 pooled MLE 四舍五入得到 d。训练和测试都使用同一组固定配置。
-# 每项为专家维度、Phase 1 轮数、Phase 2 轮数。
+# 每项为专家维度 d、Phase 1 轮数、Phase 2 轮数。专家数 K = 2d。
 SYSTEMS = {
-    'weather': (3, 1000, 1000),
+    'weather': (4, 1000, 1000),
     'electricity': (8, 1000, 1000),
-    'traffic': (9, 1000, 1000),
+    'traffic': (8, 1000, 1000),
 }
 
 
 def main():
-    args = parse_args(__doc__, SYSTEMS, log_subdir='timeseries_mle')
+    args = parse_args(__doc__, SYSTEMS, log_subdir='timeseries')
     torch.set_num_threads(2)
     torch.manual_seed(args.seed)
     train, valid, test, times = load_data(args.system, return_times=True)
@@ -37,9 +36,8 @@ def main():
     base.eval()
     d = args.dimension
     if args.stage in ('phase1', 'all'):
-        measured = estimate(base, points, folder)
-        if measured != d:
-            print(f'Rounded MLE is {measured}. Using configured d={d}.', flush=True)
+        # MLE 和噪声谱只用于测维，训练与测试均使用上表中的 d。
+        estimate(base, points, folder)
     if args.stage == 'phase1':
         return
 

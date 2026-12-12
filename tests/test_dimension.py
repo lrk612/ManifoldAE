@@ -47,7 +47,7 @@ class DimensionTests(unittest.TestCase):
 
     def test_timeseries_dimensions(self):
         self.assertEqual({name: spec[0] for name, spec in SYSTEMS.items()},
-                         {'weather': 3, 'electricity': 8, 'traffic': 9})
+                         {'weather': 4, 'electricity': 8, 'traffic': 8})
 
     def test_tail_bend(self):
         # 谱首有很大的落差，谱尾最后八个分量另有一段陡降。

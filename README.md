@@ -34,13 +34,15 @@ KS 使用公开的爆发轨迹。LO 和周期 FHN 采用五点差分，时间积
 
 每个时间点的所有通道组成一个样本，使用原生观测维度，不拼接历史帧。按原表顺序取前 70% 训练、末尾 20% 测试（帧数向下取整），中间部分验证。按原始行号确定边界后剔除缺测帧，逐通道使用训练段的均值和标准差做标准化。
 
-在标准化训练帧上用[近邻最大似然估计（MLE）](https://www.inference.org.uk/mackay/dimension/)计算本征维度。按欧氏距离搜索近邻，保留时间相邻帧。对每个 $k=10,11,\ldots,20$，先合并所有样本的对数距离比，得到一个维度估计。将这 11 个估计值的均值四舍五入作为单个专家的维度 $d$，专家数取 $K=2d$。见[测维代码](timeseries/dimension.py)和[训练配置](timeseries/run.py)。
+在标准化训练帧上用[近邻最大似然估计（MLE）](https://www.inference.org.uk/mackay/dimension/)估计数据的本征维度。按欧氏距离搜索近邻，保留时间相邻帧。对每个 $k=10,11,\ldots,20$，合并所有样本的对数距离比，取这 11 个[维度估计值](timeseries/dimension.py)的均值。
+
+以 MLE 均值为参考，结合生成距离和重建 NRMSE 选定单个专家的维度 $d$，专家数取 $K=2d$。训练和测试均使用下表的[固定配置](timeseries/run.py)。
 
 | 系统 | 观测 | 采样间隔 | 通道数 | 原始帧数 | 有效训练 / 验证 / 测试帧数 | MLE 均值 | K × d |
 |---|---|---|---:|---:|---|---:|---|
-| [Weather](https://github.com/SakanaAI/SearchCast/blob/main/data/weather.csv) | 气象站观测 | 10 分钟 | 21 | 52,696 | 36,806 / 5,270 / 10,539 | 3.21 | 6 × 3 |
+| [Weather](https://github.com/SakanaAI/SearchCast/blob/main/data/weather.csv) | 气象站观测 | 10 分钟 | 21 | 52,696 | 36,806 / 5,270 / 10,539 | 3.21 | 8 × 4 |
 | [Electricity](https://github.com/laiguokun/multivariate-time-series-data/tree/master/electricity) | 用户用电负荷 | 1 小时 | 321 | 26,304 | 18,412 / 2,632 / 5,260 | 7.94 | 16 × 8 |
-| [Traffic](https://github.com/laiguokun/multivariate-time-series-data/tree/master/traffic) | 道路占有率 | 1 小时 | 862 | 17,544 | 12,266 / 1,756 / 3,507 | 9.39 | 18 × 9 |
+| [Traffic](https://github.com/laiguokun/multivariate-time-series-data/tree/master/traffic) | 道路占有率 | 1 小时 | 862 | 17,544 | 12,266 / 1,756 / 3,507 | 9.39 | 16 × 8 |
 
 Weather 剔除含 `-9999` 的帧，同一时间戳保留首条。Traffic 将全部道路同时为零的帧视为缺测，保留单通道零值。时间缺口不插值。
 
@@ -144,10 +146,10 @@ Soft 和 Top1 使用同一份 Phase 2 权重。Soft 先加权专家输出的 64 
 
 | 系统 | 生成 Phase 1 | 生成 Soft | 生成 Top1 | 重建 Phase 1 | 重建 Soft | 重建 Top1 |
 |---|---:|---:|---:|---:|---:|---:|
-| Weather | 0.71189 | 0.70180 | 0.70349 | 0.06150 | 0.24785 | 0.24904 |
+| Weather | 0.71189 | 0.67313 | 0.67510 | 0.06150 | 0.17204 | 0.17291 |
 | Electricity | 0.69095 | 0.64081 | 0.64015 | 0.46377 | 0.48350 | 0.48352 |
-| Traffic | 0.90902 | 0.81104 | 0.81030 | 0.72378 | 0.73181 | 0.73185 |
+| Traffic | 0.90902 | 0.77385 | 0.77369 | 0.72378 | 0.73101 | 0.73103 |
 
-`log/timeseries_mle/<系统名>/x<通道数>_z64/seed1/` 保存 Phase 1 输出、近邻 MLE 曲线 `id_mle.png` 和用于对照的预测噪声谱 `id_spectrum.png`。同目录下的 `K<专家数>D<专家维度>/MoE/` 和 `MoE_hard/` 分别保存 Soft 和 Top1 的采样图、去噪动画、重建图和门控权重图。
+`log/timeseries/<系统名>/x<通道数>_z64/seed1/` 保存 Phase 1 输出、近邻 MLE 曲线 `id_mle.png` 和用于对照的预测噪声谱 `id_spectrum.png`。同目录下的 `K<专家数>D<专家维度>/MoE/` 和 `MoE_hard/` 分别保存 Soft 和 Top1 的采样图、去噪动画、重建图和门控权重图。
 
 `sample.png` 对比 192 个测试帧和 192 个独立生成样本的分布。`trajectory_pca.png` 使用测试段首个连续 48 小时，对比真实观测与同一时刻的逐帧重建，颜色表示经过的时间。两张图都使用训练段前两个主成分。去噪动画的每一步对应扩散时间。
