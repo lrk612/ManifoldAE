@@ -1,14 +1,12 @@
-"""用已知维度的线性子空间检查扩散测维。"""
+"""检查训练集近邻 MLE、专家配置和扩散谱诊断。"""
 
-from pathlib import Path
-import tempfile
 import unittest
 
 import numpy as np
 import torch
 
-from timeseries.dimension import dimensions, spectra, tail_bends
-from timeseries.run import trained_dimension
+from timeseries.dimension import dimensions, pooled_mle, spectra, tail_bends
+from timeseries.run import SYSTEMS
 
 
 class DimensionTests(unittest.TestCase):
@@ -36,15 +34,20 @@ class DimensionTests(unittest.TestCase):
         np.testing.assert_array_equal(dimensions(values, max_dim=2), [2, 1])
         np.testing.assert_array_equal(dimensions(values, max_dim=64), [2, 4])
 
-    def test_reuse_trained_width(self):
-        with tempfile.TemporaryDirectory() as temp:
-            folder = Path(temp)
-            model = folder / 'K16D8' / 'MoE' / 'model.pth'
-            model.parent.mkdir(parents=True)
-            with self.assertRaises(FileNotFoundError):
-                trained_dimension(folder)
-            model.touch()
-            self.assertEqual(trained_dimension(folder), 8)
+    def test_pooled_mle(self):
+        # 直接用全部点对的欧氏距离核对分块计算，包括不足一批的尾部。
+        x = np.random.default_rng(1).normal(size=(73, 7))
+        r = np.sort(np.linalg.norm(x[:, None] - x[None, :], axis=2), axis=1)[:, 1:]
+        expected = [len(x) * (k - 1) / np.log(r[:, k-1:k] / r[:, :k-1]).sum()
+                    for k in range(10, 21)]
+        np.testing.assert_allclose(pooled_mle(x, block_size=13), expected)
+        np.testing.assert_allclose(pooled_mle(np.vstack([x, x[:2]])), expected)
+        with self.assertRaises(ValueError):
+            pooled_mle(x[:20])
+
+    def test_timeseries_dimensions(self):
+        self.assertEqual({name: spec[0] for name, spec in SYSTEMS.items()},
+                         {'weather': 3, 'electricity': 8, 'traffic': 9})
 
     def test_tail_bend(self):
         # 谱首有很大的落差，谱尾最后八个分量另有一段陡降。

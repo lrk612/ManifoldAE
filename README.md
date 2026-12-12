@@ -34,36 +34,17 @@ KS 使用公开的爆发轨迹。LO 和周期 FHN 采用五点差分，时间积
 
 每个时间点的所有通道组成一个样本，使用原生观测维度，不拼接历史帧。按原表顺序取前 70% 训练、末尾 20% 测试（帧数向下取整），中间部分验证。按原始行号确定边界后剔除缺测帧，逐通道使用训练段的均值和标准差做标准化。
 
-| 系统 | 观测 | 采样间隔 | 通道数 | 原始帧数 | 有效训练 / 验证 / 测试帧数 | K × d |
-|---|---|---|---:|---:|---|---|
-| [Weather](https://github.com/SakanaAI/SearchCast/blob/main/data/weather.csv) | 气象站观测 | 10 分钟 | 21 | 52,696 | 36,806 / 5,270 / 10,539 | 18 × 9 |
-| [Electricity](https://github.com/laiguokun/multivariate-time-series-data/tree/master/electricity) | 用户用电负荷 | 1 小时 | 321 | 26,304 | 18,412 / 2,632 / 5,260 | 12 × 6 |
-| [Traffic](https://github.com/laiguokun/multivariate-time-series-data/tree/master/traffic) | 道路占有率 | 1 小时 | 862 | 17,544 | 12,266 / 1,756 / 3,507 | 10 × 5 |
+在标准化训练帧上用[近邻最大似然估计（MLE）](https://www.inference.org.uk/mackay/dimension/)计算本征维度。按欧氏距离搜索近邻，保留时间相邻帧。对每个 $k=10,11,\ldots,20$，先合并所有样本的对数距离比，得到一个维度估计。将这 11 个估计值的均值四舍五入作为单个专家的维度 $d$，专家数取 $K=2d$。见[测维代码](timeseries/dimension.py)和[训练配置](timeseries/run.py)。
+
+| 系统 | 观测 | 采样间隔 | 通道数 | 原始帧数 | 有效训练 / 验证 / 测试帧数 | MLE 均值 | K × d |
+|---|---|---|---:|---:|---|---:|---|
+| [Weather](https://github.com/SakanaAI/SearchCast/blob/main/data/weather.csv) | 气象站观测 | 10 分钟 | 21 | 52,696 | 36,806 / 5,270 / 10,539 | 3.21 | 6 × 3 |
+| [Electricity](https://github.com/laiguokun/multivariate-time-series-data/tree/master/electricity) | 用户用电负荷 | 1 小时 | 321 | 26,304 | 18,412 / 2,632 / 5,260 | 7.94 | 16 × 8 |
+| [Traffic](https://github.com/laiguokun/multivariate-time-series-data/tree/master/traffic) | 道路占有率 | 1 小时 | 862 | 17,544 | 12,266 / 1,756 / 3,507 | 9.39 | 18 × 9 |
 
 Weather 剔除含 `-9999` 的帧，同一时间戳保留首条。Traffic 将全部道路同时为零的帧视为缺测，保留单通道零值。时间缺口不插值。
 
 `python -m timeseries.data` 下载并校验三份[原始数据](timeseries/data.py)，存入 `data/timeseries/`。训练和评测用 `python -m timeseries.run <系统名>`，系统名为 `weather`、`electricity`、`traffic`。`--stage phase1` 训练全局去噪器并测维，`--stage phase2` 训练专家和门控，`--stage test` 加载权重测试。省略阶段时依次执行，已保存的权重直接加载。
-
-#### 预测噪声谱与专家维度
-
-参考 [Stanczuk 等，ICML 2024](https://proceedings.mlr.press/v235/stanczuk24a.html)。[测维代码](timeseries/dimension.py)在训练段抽取 31 个锚点。每个锚点在 $t=0.99$ 下独立加噪 $4m$ 次，$m$ 为观测维度。用 Phase 1 预测的干净观测计算噪声，沿探针维度去均值，对矩阵做 SVD。记降序奇异值为 $s_1,\ldots,s_m$。
-
-$$
-\hat\epsilon=\frac{x_t-t\hat x}{1-t},\qquad
-\hat d=m-\arg\max_{1\le i<m}(s_i-s_{i+1})
-$$
-
-全谱估计按最大落差确定法空间维度。选取专家宽度时，只在 $1\le m-i\le64$ 的候选位置中找最大落差，取各锚点结果的中位数作为 $d$，设 $K=2d$。这项限制来自专家输入 $h$ 的宽度。
-
-另在每个锚点的最后 32 个奇异值上拟合连续的两段直线，两侧至少各有两个点，右段下降更陡。用拟合残差平方和最小的折点标出整段陡降的起点。折点右侧的分量数仅用于谱形诊断。Weather 总共 21 个通道，未做这项拟合。
-
-| 系统 | 全谱首个锚点 | 全谱中位数 | 专家维度 d（受限中位数） | 受限估计等于 d 的锚点数 | 谱尾折点右侧分量数的中位数 |
-|---|---:|---:|---:|---:|---:|
-| Weather | 7 | 9 | 9 | 11 / 31 | — |
-| Electricity | 320 | 320 | 6 | 5 / 31 | 11 |
-| Traffic | 861 | 861 | 5 | 7 / 31 | 8 |
-
-Electricity 和 Traffic 的全谱最大落差集中在谱首，无法据此确定低维切空间。谱尾的下降跨越多个分量，估计值随锚点和加噪次数变化。表中受限中位数用于配置专家，真实本征维度未知。
 
 ## 模型结构
 
@@ -163,18 +144,10 @@ Soft 和 Top1 使用同一份 Phase 2 权重。Soft 先加权专家输出的 64 
 
 | 系统 | 生成 Phase 1 | 生成 Soft | 生成 Top1 | 重建 Phase 1 | 重建 Soft | 重建 Top1 |
 |---|---:|---:|---:|---:|---:|---:|
-| Weather | 0.71189 | 0.72182 | 0.72182 | 0.06150 | 0.04291 | 0.04291 |
-| Electricity | 0.69095 | 0.64139 | 0.64139 | 0.46377 | 0.49048 | 0.49048 |
-| Traffic | 0.90902 | 0.77750 | 0.77749 | 0.72378 | 0.74765 | 0.74781 |
+| Weather | 0.71189 | 0.70180 | 0.70349 | 0.06150 | 0.24785 | 0.24904 |
+| Electricity | 0.69095 | 0.64081 | 0.64015 | 0.46377 | 0.48350 | 0.48352 |
+| Traffic | 0.90902 | 0.81104 | 0.81030 | 0.72378 | 0.73181 | 0.73185 |
 
-在全部有效测试帧上，按重建时的门控最大权重统计专家使用情况。
-
-| 系统 | 至少被选中一次的专家数 / K | 最常用专家的帧数 / 总帧数 | 占比 |
-|---|---:|---:|---:|
-| Weather | 1 / 18 | 10,539 / 10,539 | 100.0% |
-| Electricity | 1 / 12 | 5,260 / 5,260 | 100.0% |
-| Traffic | 3 / 10 | 2,964 / 3,507 | 84.5% |
-
-测维谱图和 Phase 1 输出保存在 `log/timeseries_1000/<系统名>/x<通道数>_z64/seed1/`。同目录下的 `K<专家数>D<专家维度>/MoE/` 和 `MoE_hard/` 分别保存 Soft 和 Top1 的采样图、去噪动画、重建图和门控权重图。
+`log/timeseries_mle/<系统名>/x<通道数>_z64/seed1/` 保存 Phase 1 输出、近邻 MLE 曲线 `id_mle.png` 和用于对照的预测噪声谱 `id_spectrum.png`。同目录下的 `K<专家数>D<专家维度>/MoE/` 和 `MoE_hard/` 分别保存 Soft 和 Top1 的采样图、去噪动画、重建图和门控权重图。
 
 `sample.png` 对比 192 个测试帧和 192 个独立生成样本的分布。`trajectory_pca.png` 使用测试段首个连续 48 小时，对比真实观测与同一时刻的逐帧重建，颜色表示经过的时间。两张图都使用训练段前两个主成分。去噪动画的每一步对应扩散时间。

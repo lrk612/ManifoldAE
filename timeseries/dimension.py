@@ -1,8 +1,35 @@
-"""用小噪声下预测噪声的局部奇异值谱估计本征维度。"""
+"""用训练帧的近邻 MLE 估计专家维度，保留去噪器的预测噪声谱作对照。"""
 
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
+
+
+def pooled_mle(train, k_min=10, k_max=20, block_size=256):
+    """每个 k 先合并所有点的对数距离比，再计算该 k 的估计值。"""
+    x = np.unique(np.asarray(train, dtype=np.float64), axis=0)
+    if not 2 <= k_min <= k_max < len(x):
+        raise ValueError('Need 2 <= k_min <= k_max < number of distinct training frames.')
+    norm = np.einsum('ij,ij->i', x, x)
+    k = np.arange(k_min, k_max + 1)
+    total = np.zeros(len(k))
+    # 分块精确搜索。仅排除自身，保留时间近邻。
+    for start in range(0, len(x), block_size):
+        rows = slice(start, start + block_size)
+        dist = x[rows] @ x.T
+        dist *= -2
+        dist += norm[None, :]
+        dist += norm[rows, None]
+        np.fill_diagonal(dist[:, start:], np.inf)
+        dist.partition(k_max - 1, axis=1)
+        nearest = np.sort(dist[:, :k_max], axis=1)
+        if np.any(nearest[:, 0] <= 0):
+            raise ValueError('Nonpositive neighbor distance after deduplication.')
+        log_r = .5 * np.log(nearest)  # dist 存储平方欧氏距离。
+        total += ((k - 1) * log_r[:, k - 1] - log_r.cumsum(1)[:, k - 2]).sum(0)
+    if np.any(total <= 0):
+        raise ValueError('MLE is undefined for tied distances at all anchors.')
+    return len(x) * (k - 1) / total
 
 
 @torch.no_grad()
@@ -48,15 +75,15 @@ def tail_bends(values, span=32):
     return np.where(np.isfinite(errors.min(0)), errors.argmin(0) + 2, np.nan)
 
 
-def estimate(model, train, folder):
+def plot_spectrum(model, train, folder):
     values = spectra(model, train)
     raw = dimensions(values)
-    # h 的宽度限定专家压缩范围。保留全谱原估计，避免把配置值当作真维度。
+    # 在 h 的宽度范围内另算一次谱隙，仅作诊断。
     dims = dimensions(values, max_dim=model.encoder[-1].out_features)
     width = train.shape[1]
     d = int(np.median(dims))
     print(f'DIM first={raw[0]} median={int(np.median(raw))} anchors={raw.tolist()}', flush=True)
-    print(f'CONFIG d={d} constrained={dims.tolist()}', flush=True)
+    print(f'SPECTRUM gap={d} constrained={dims.tolist()}', flush=True)
     bends = tail_bends(values)
     fig, (ax, tail, hist) = plt.subplots(1, 3, figsize=(13, 3.6), layout='constrained')
     ax.plot(np.arange(1, width + 1), values.T, color='steelblue', alpha=.2)
@@ -77,7 +104,25 @@ def estimate(model, train, folder):
     tail.legend(frameon=False, fontsize=9)
     levels, counts = np.unique(dims, return_counts=True)
     hist.bar(levels, counts, width=max(.8, np.ptp(levels) * .015))
-    hist.set(xlabel='Candidate dimension', ylabel='Anchor count', title=f'Expert width = {d}')
+    hist.set(xlabel='Candidate dimension', ylabel='Anchor count', title=f'Median constrained gap = {d}')
     fig.savefig(folder / 'id_spectrum.png', dpi=180)
     plt.close(fig)
+
+
+def estimate(model, train, folder):
+    # 展示近邻数的影响，只用 k = 10 到 20 的均值确定专家维度。
+    k = np.arange(5, 65)
+    curve = pooled_mle(train, k[0], k[-1])
+    value = curve[(k >= 10) & (k <= 20)].mean()
+    d = int(np.floor(value + .5))
+    print(f'MLE k=10..20 mean={value:.6f} rounded={d}', flush=True)
+    fig, ax = plt.subplots(figsize=(6, 3.5), layout='constrained')
+    ax.axvspan(10, 20, alpha=.12, color='steelblue')
+    ax.plot(k, curve, color='steelblue')
+    ax.axhline(value, ls='--', color='coral', label=f'Mean (k = 10–20) = {value:.2f}')
+    ax.set(xlabel='Neighbors k', ylabel='Pooled MLE', title=f'Rounded estimate = {d}')
+    ax.legend(frameon=False)
+    fig.savefig(folder / 'id_mle.png', dpi=180)
+    plt.close(fig)
+    plot_spectrum(model, train, folder)
     return d

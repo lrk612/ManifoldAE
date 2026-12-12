@@ -1,4 +1,4 @@
-"""单帧无条件生成：先训练去噪器测维，再训练局部专家。"""
+"""单帧无条件生成。用训练集近邻 MLE 确定专家维度。"""
 
 import torch
 
@@ -9,26 +9,17 @@ from .data import load_data
 from .dimension import estimate
 
 
-# 专家维度由 Phase 1 测量。每轮遍历全部有效训练帧。
-SYSTEMS = {name: (None, 1000, 1000) for name in ('weather', 'electricity', 'traffic')}
-
-
-def trained_dimension(folder):
-    # 跨设备重算谱隙可能改变 d，单独测试时沿用训练目录中的配置。
-    paths = list(folder.glob('K*D*/MoE/model.pth'))
-    if not paths:
-        raise FileNotFoundError(f'Train Phase 2 first: {folder}')
-    if len(paths) > 1:
-        raise ValueError(f'Multiple Phase 2 configurations in {folder}')
-    config = paths[0].parents[1].name
-    d = int(config.split('D')[-1])
-    if config != f'K{2*d}D{d}':
-        raise ValueError(f'Unexpected expert configuration: {config}')
-    return d
+# 训练集 pooled MLE 四舍五入得到 d。训练和测试都使用同一组固定配置。
+# 每项为专家维度、Phase 1 轮数、Phase 2 轮数。
+SYSTEMS = {
+    'weather': (3, 1000, 1000),
+    'electricity': (8, 1000, 1000),
+    'traffic': (9, 1000, 1000),
+}
 
 
 def main():
-    args = parse_args(__doc__, SYSTEMS, log_subdir='timeseries_1000')
+    args = parse_args(__doc__, SYSTEMS, log_subdir='timeseries_mle')
     torch.set_num_threads(2)
     torch.manual_seed(args.seed)
     train, valid, test, times = load_data(args.system, return_times=True)
@@ -44,7 +35,11 @@ def main():
 
     fit_or_load(base, folder, fit_phase1 if args.stage in ('all', 'phase1') else None, ('v-loss',))
     base.eval()
-    d = trained_dimension(folder) if args.stage == 'test' else estimate(base, points, folder)
+    d = args.dimension
+    if args.stage in ('phase1', 'all'):
+        measured = estimate(base, points, folder)
+        if measured != d:
+            print(f'Rounded MLE is {measured}. Using configured d={d}.', flush=True)
     if args.stage == 'phase1':
         return
 
