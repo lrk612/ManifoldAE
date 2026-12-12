@@ -12,14 +12,10 @@ from .lorenz import LorenzDataset
 # 每项给出专家维度、Phase 1 轮数、Phase 2 轮数。
 SYSTEMS = {
     'circle': (1, 5000, 1000),
-    'spiral': (1, 5000, 1000),
-    'trefoil': (1, 1000, 1000),
     'sphere': (2, 5000, 1000),
     'torus': (2, 5000, 1000),
     'mobius': (2, 5000, 1000),
     'klein': (2, 5000, 1000),
-    'swiss': (2, 5000, 1000),
-    's_curve': (2, 5000, 1000),
     'lorenz': (2, 1000, 1000),
 }
 SAMPLES = 5000

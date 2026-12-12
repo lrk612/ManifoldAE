@@ -18,7 +18,7 @@ class ManifoldDataset:
         self.seed = seed
         self.high_dim = high_dim
         self.noise = noise
-        self.low_dim = 2 if system in ['circle', 'spiral'] else 3
+        self.low_dim = 2 if system == 'circle' else 3
         if system == 'klein':
             self.low_dim = 4
             self.intrinsic_dim = 2
@@ -30,14 +30,10 @@ class ManifoldDataset:
 
         self.generate_manifold_data = {
             'circle': generate_circle_data,
-            'spiral': generate_spiral_data,
-            's_curve': generate_s_curve_data,
             'sphere': generate_sphere_data,
-            'swiss': generate_swiss_data,
             'torus': generate_torus_data,
             'mobius': generate_mobius_data,
             'klein': generate_klein_data,
-            'trefoil': generate_trefoil_data,
         }[system].__get__(self)  # 绑定方法到实例
 
     def _generate_projection_matrix(self):
@@ -54,7 +50,7 @@ class ManifoldDataset:
 
     def jacobian_direction_provider(self, ground_truth):
         """Provide the two local input directions and their labels for plotting."""
-        if self.system in ('circle', 'spiral', 'trefoil'):
+        if self.system == 'circle':
             from .jacobian_curve_directions import make_curve_directions
             return make_curve_directions(self, ground_truth)
         from .jacobian_surface_directions import make_surface_directions
@@ -118,41 +114,6 @@ def generate_mobius_data(self):
     v = .5 * np.sin(50 * u)
     radius = 1 + v * np.cos(u / 2)
     return np.stack((radius * np.cos(u), v * np.sin(u / 2), radius * np.sin(u)), axis=1).astype(np.float32)
-
-
-def generate_spiral_data(self):
-    theta = np.linspace(0., 4 * np.pi, self.n_steps + 1)
-    x = theta * np.cos(theta) + .1 * self.rng.randn(len(theta))
-    y = theta * np.sin(theta) + .1 * self.rng.randn(len(theta))
-    self.jacobian_spiral_scale = 1. / np.array([np.abs(x).max(), np.abs(y).max()])
-    return (np.stack((x, y), axis=1) * self.jacobian_spiral_scale).astype(np.float32)
-
-
-def generate_s_curve_data(self):
-    t = 2 * self.rng.rand(self.n_steps + 1) - 1
-    theta = 1.5 * np.pi * t
-    y = np.sign(theta) * (np.cos(theta) - 1)
-    z = 2 * self.rng.rand(len(t)) - 1
-    return np.stack((np.sin(theta), z, y), axis=1).astype(np.float32)
-
-
-def generate_swiss_data(self):
-    phi = self.rng.rand(self.n_steps + 1) * (3 * np.pi) + 1.5 * np.pi
-    radius = phi / (4.5 * np.pi)
-    z = 2 * self.rng.rand(len(phi)) - 1
-    return np.stack((radius * np.cos(phi), z, radius * np.sin(phi)), axis=1).astype(np.float32)
-
-
-def generate_trefoil_data(self):
-    angle = self.rng.rand(self.n_steps + 1) * 2 * np.pi
-    self.trefoil_angles = angle
-    x = np.sin(angle) + 2 * np.sin(2 * angle)
-    y = np.cos(angle) - 2 * np.cos(2 * angle)
-    z = -np.sin(3 * angle)
-    self.jacobian_trefoil_center = np.array([x.mean(), y.mean(), z.mean()])
-    points = np.stack((x, y, z), axis=1) - self.jacobian_trefoil_center
-    self.jacobian_trefoil_scale = 1. / np.abs(points).max()
-    return (points * self.jacobian_trefoil_scale).astype(np.float32)
 
 
 def klein_embedding(u, v):

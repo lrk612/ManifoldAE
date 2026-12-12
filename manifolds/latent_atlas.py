@@ -7,7 +7,6 @@ import tempfile
 import matplotlib.pyplot as plt
 from matplotlib.collections import LineCollection
 from matplotlib.colors import LinearSegmentedColormap
-from mpl_toolkits.mplot3d.art3d import Line3DCollection
 import numpy as np
 import torch
 
@@ -19,15 +18,9 @@ PALETTE = LinearSegmentedColormap.from_list(
                   '#3564c5', '#8652b1', '#c3368a', '#cf3845'])
 
 
-def _point_styles(system, low, parameters):
-    if system in ('circle', 'trefoil', 'spiral'):
-        if system == 'spiral':
-            radius = np.linalg.norm(low, axis=1)
-            return np.arange(len(low)), PALETTE(.8 * radius / radius.max()), False
-        if system == 'trefoil':
-            angle = parameters[0][:len(low)]
-        else:
-            angle = np.arctan2(low[:, 1], low[:, 0]) % (2 * np.pi)
+def _point_styles(system, low):
+    if system == 'circle':
+        angle = np.arctan2(low[:, 1], low[:, 0]) % (2 * np.pi)
         order = np.argsort(angle)
         curve = low[order]
         steps = np.linalg.norm(curve - np.roll(curve, -1, axis=0), axis=1)
@@ -73,8 +66,7 @@ def _render_panel(fig, column, points, colors, closed):
         ax.set_aspect('equal', adjustable='box')
     if closed:
         segments = np.stack([points, np.roll(points, -1, axis=0)], axis=1)
-        collection = Line3DCollection if ndim == 3 else LineCollection
-        ax.add_collection(collection(segments, colors=colors, linewidths=2.7, clip_on=False))
+        ax.add_collection(LineCollection(segments, colors=colors, linewidths=2.7, clip_on=False))
     else:
         options = {'depthshade': False} if ndim == 3 else {}
         ax.scatter(*points.T, c=colors, s=7.7, linewidths=0, clip_on=False, **options)
@@ -115,11 +107,11 @@ def _render_charts(fig, coords, colors, dimension):
 
 
 @torch.no_grad()
-def save_latent_atlas(path, model, dataset, system, low_data, parameters=()):
+def save_latent_atlas(path, model, dataset, low_data):
     """Plot the same clean points at t=.99 with one shared per-point color map."""
     path = Path(path)
     low = low_data.detach().cpu().numpy()
-    order, colors, closed = _point_styles(system, low, parameters)
+    order, colors, closed = _point_styles(dataset.system, low)
     low = low[order]
     param = next(model.parameters())
     high = torch.as_tensor(dataset.project_up(low), device=param.device, dtype=param.dtype)

@@ -80,8 +80,7 @@ def evaluate(folder, dataset, high, low, base, model, noise, ts, tc):
     soft = folder / "MoE"
     hard = folder / "MoE_hard"
     hard.mkdir(exist_ok=True)
-    parameters = (dataset.trefoil_angles,) if dataset.system == "trefoil" else ()
-    save_latent_atlas(soft / "latent_atlas.png", model, dataset, dataset.system, low, parameters)
+    save_latent_atlas(soft / "latent_atlas.png", model, dataset, low)
     for name in ("latent_atlas.png", "model.pth", "loss.png"):
         shutil.copy2(soft / name, hard / name)
     kwargs = dict(num_samples=len(noise), steps=100, save_trajectory=True)

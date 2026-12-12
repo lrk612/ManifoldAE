@@ -37,29 +37,25 @@ def _torus(points, time):
     return _pack(points, normal, tangent, valid, ~valid)
 
 
-def _chart_provider(samples, tangent, normal, separated_candidates, *,
-                    query_axes=(0, 1, 2), ambiguity_samples=None, orient_to_particle=False):
+def _chart_provider(samples, tangent, normal, separated_candidates, ambiguity_samples):
     """Match against the clean chart at scale t and mark competing patches."""
-    tree = cKDTree(samples[:, query_axes])
-    if ambiguity_samples is None:
-        ambiguity_samples = np.arange(len(samples))
-    ambiguity_tree = cKDTree(samples[ambiguity_samples][:, query_axes])
+    tree = cKDTree(samples)
+    ambiguity_tree = cKDTree(samples[ambiguity_samples])
     candidate_count = min(16, len(ambiguity_samples))
 
     def provider(points, time):
         coordinates = points / time if time > 0 else np.zeros_like(points)
-        distance, best = tree.query(coordinates[:, query_axes])
+        distance, best = tree.query(coordinates)
         normal_at_point = normal[best].copy()
         tangent_at_point = tangent[best]
-        if orient_to_particle:
-            residual = coordinates - samples[best]
-            flip = np.einsum('ni,ni->n', residual, normal_at_point) < 0
-            normal_at_point[flip] *= -1
+        residual = coordinates - samples[best]
+        flip = np.einsum('ni,ni->n', residual, normal_at_point) < 0
+        normal_at_point[flip] *= -1
 
         # Use nearby candidates that come from separated chart patches, not
         # the adjacent grid samples on the same sheet. The tolerance applies
         # in clean coordinates and increases modestly in noisier frames.
-        alternatives, grid_index = ambiguity_tree.query(coordinates[:, query_axes], k=candidate_count)
+        alternatives, grid_index = ambiguity_tree.query(coordinates, k=candidate_count)
         if candidate_count == 1:
             alternatives, grid_index = alternatives[:, None], grid_index[:, None]
         ids = ambiguity_samples[grid_index]
@@ -70,29 +66,6 @@ def _chart_provider(samples, tangent, normal, separated_candidates, *,
         return _pack(points, normal_at_point, tangent_at_point, valid, ambiguous | ~valid)
 
     return provider
-
-
-def _profile_provider(system):
-    # Both dataset generators store [profile x, extrusion, profile y].
-    if system == 's_curve':
-        angle = np.linspace(-1.5 * np.pi, 1.5 * np.pi, 2049)
-        x, z = np.sin(angle), np.sign(angle) * (np.cos(angle) - 1)
-        dx, dz = np.cos(angle), -np.sign(angle) * np.sin(angle)
-    else:
-        angle = np.linspace(1.5 * np.pi, 4.5 * np.pi, 2049)
-        scale = 1 / (4.5 * np.pi)
-        x, z = scale * angle * np.cos(angle), scale * angle * np.sin(angle)
-        dx, dz = np.cos(angle) - angle * np.sin(angle), np.sin(angle) + angle * np.cos(angle)
-    zeros = np.zeros_like(angle)
-    samples = np.column_stack((x, zeros, z))
-    tangent, _ = _unit(np.column_stack((dx, zeros, dz)))
-    normal = np.column_stack((-tangent[:, 2], zeros, tangent[:, 0]))
-
-    def separated(best, ids):
-        return np.abs(angle[ids] - angle[best, None]) > 0.6
-
-    return _chart_provider(samples, tangent, normal, separated, query_axes=(0, 2),
-                           ambiguity_samples=np.arange(0, len(samples), 8))
 
 
 def _periodic_provider(dataset):
@@ -141,8 +114,7 @@ def _periodic_provider(dataset):
     # to appear among the near candidates, even at a tight self-intersection.
     jump = 4 if system == 'klein' else 2
     coarse = np.arange(len(samples)).reshape(192, -1)[::jump, ::jump].reshape(-1)
-    return _chart_provider(samples, tangent, normal, separated, ambiguity_samples=coarse,
-                           orient_to_particle=True)
+    return _chart_provider(samples, tangent, normal, separated, ambiguity_samples=coarse)
 
 
 def make_surface_directions(dataset, ground_truth):
@@ -154,10 +126,6 @@ def make_surface_directions(dataset, ground_truth):
     if system == 'torus':
         return (_torus, ('Tube normal', 'Azimuth tangent'),
                 'Torus: outward tube normal at the closest torus section and increasing azimuth tangent.')
-    if system in ('s_curve', 'swiss'):
-        return (_profile_provider(system), ('Surface normal', 'Profile tangent'),
-                'Nearest point on the scaled profile. The tangent follows its increasing parameter and '
-                'the normal is tangent cross the extrusion axis. The second tangent is along the extrusion.')
     if system == 'klein':
         return (_periodic_provider(dataset), ('3D view normal', '3D view loop tangent'),
                 'Projected 4D Klein surface in its first three coordinates. The tangent follows '

@@ -35,8 +35,6 @@ def plot_results(folder, low, generated, dataset):
             getattr(ax, f"set_{axis}lim")(column.min()-.1, column.max()+.1)
         if projection is None:
             ax.set_aspect("equal")
-        elif dataset.system in ("swiss", "s_curve"):
-            ax.view_init(4, -72)
     fig.savefig(folder / "sample.png", dpi=200)
     plt.close(fig)
     return sampled
@@ -218,8 +216,6 @@ def _plot_jacobian_fields(log_dir, frames, positions, times, ground_truth, datas
                 if dimension == 3:
                     ax.set(zlim=limits[2], zlabel='z')
                     ax.set_box_aspect(np.ptp(limits, axis=1))
-                    if dataset.system in ('swiss', 's_curve'):
-                        ax.view_init(4, -72)
                     ax.scatter(*visible_truth.T, s=2, color='0.65', alpha=.25, depthshade=False)
                     if valid.any():
                         plot_jacobian_arrows_3d(ax, points[valid], vectors / arrow_scale,
@@ -293,8 +289,6 @@ def plot_trajectories(log_dir, gt_low, trajectories, dataset, t_speciation=None,
                 ax1.scatter(points[:, 0], points[:, 1], points[:, 2], s=5, c='orange', alpha=0.5)
                 ax1.set_zlim(limits[2])
                 ax1.set_zlabel('z')
-                if dataset.system in ('swiss', 's_curve'):
-                    ax1.view_init(4, -72)
             else:
                 raise ValueError('Trajectory plots require two or three original coordinates.')
             ax1.set_xlim(limits[0])
