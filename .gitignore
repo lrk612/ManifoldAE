@@ -1,6 +1,7 @@
 # Generated data, checkpoints, plots and build products
 /log/
 /data/raw/
+/data/timeseries/
 *.pth
 *.pt
 *.ckpt
