@@ -1,0 +1,36 @@
+# Generated data, checkpoints, plots and build products
+/log/
+/data/raw/
+*.pth
+*.pt
+*.ckpt
+*.npz
+!data/initial/fields.npz
+*.npy
+*.mat
+*.h5
+*.hdf5
+*.gif
+*.log
+*.tmp
+*.o
+*.so
+*.exe
+*.out
+
+# Local Python environments, secrets and editor files
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+.venv/
+venv/
+.env
+.env.*
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
