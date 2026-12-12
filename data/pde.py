@@ -13,7 +13,6 @@ TRAIN_COUNT = 4096
 SYSTEMS = {
     'lo': (10000, (2, 100, 100), .02),
     'ks': (6565, (1, 64), .05),
-    'fhn': (1000, (2, 128, 128), .1),
     'fhn_stable': (5632, (2, 128, 128), .1),
     'cylinder': (500, (2, 200, 100), 200.),
 }
@@ -48,10 +47,10 @@ def _ks_snapshots(train, dt):
     return torch.cat((train, extra))
 
 
-def _expanded_snapshots(system, train, shape):
-    extra = _read(RAW / f'{system}_extra.npy', (len(train), *shape))
+def _cylinder_snapshots(train, shape):
+    extra = _read(RAW / 'cylinder_extra.npy', (len(train), *shape))
     length = (TRAIN_COUNT - 2 * len(train)) // 4
-    other = _read(RAW / f'{system}_more.npy', (4 * length, *shape))
+    other = _read(RAW / 'cylinder_more.npy', (4 * length, *shape))
     # Place complete 100-frame blocks before the shorter trailing blocks.
     full = length // 100 * 100
     runs = other.reshape(4, length, -1)
@@ -73,9 +72,9 @@ def load_data(system, device='cpu'):
     elif system == 'ks':
         frames = _ks_snapshots(train, dt)
         description = '3,939 original training frames + 157 training-only perturbations'
-    elif system in ('cylinder', 'fhn'):
-        frames = _expanded_snapshots(system, train, shape)
-        description = f'Training prefix + {system}_extra.npy + {system}_more.npy'
+    elif system == 'cylinder':
+        frames = _cylinder_snapshots(train, shape)
+        description = 'Training prefix + cylinder_extra.npy + cylinder_more.npy'
     else:
         frames = train
         description = 'First 4,096 frames after the periodic warmup'

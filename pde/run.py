@@ -14,7 +14,6 @@ from .conv_backbone import SpatialBottleneckNet, SpatialMoEBottleneckNet
 SYSTEMS = {
     'lo': (1, 2000, 2000),
     'ks': (2, 2000, 2000),
-    'fhn': (1, 2000, 2000),
     'fhn_stable': (1, 2000, 2000),
     'cylinder': (1, 2000, 2000),
 }

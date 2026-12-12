@@ -10,7 +10,7 @@ from matplotlib.patches import Circle
 import numpy as np
 
 
-SYSTEM_NAMES = {'lo': 'Lambda–omega', 'ks': 'KS bursting', 'fhn': 'FitzHugh–Nagumo',
+SYSTEM_NAMES = {'lo': 'Lambda–omega', 'ks': 'KS bursting',
                 'fhn_stable': 'FitzHugh–Nagumo (periodic)', 'cylinder': 'Cylinder wake'}
 FIELD_CMAP = plt.get_cmap('RdBu_r').copy()
 FIELD_CMAP.set_bad('#f4f4f4')

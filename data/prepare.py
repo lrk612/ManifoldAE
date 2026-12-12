@@ -50,27 +50,10 @@ def lo_rhs(_, state):
     return np.stack((du, dv)).ravel()
 
 
-def fhn_rhs(_, state):
-    u, v = state.reshape(2, 128, 128)
-    du = laplacian(u, 128 / 127) + u - u**3 - v
-    dv = laplacian(v, 128 / 127) + .5 * (u - v)
-    return np.stack((du, dv)).ravel()
-
-
-def fhn_initial(seed):
-    x, y = np.meshgrid(np.linspace(0, 128, 128), np.linspace(0, 128, 128))
-    u = np.zeros_like(x)
-    for cx, cy in np.random.RandomState(seed).rand(10, 2) * 128:
-        u += np.exp(-((x - cx)**2 + (y - cy)**2))
-    return np.stack((u, -.1 * u))
-
-
-def integrate_fields(system, initial, count, burn=0.):
-    """Integrate LO or FHN from the supplied initial field."""
-    rhs = lo_rhs if system == 'lo' else fhn_rhs
-    _, shape, dt = SYSTEMS[system]
-    solution = solve_ivp(rhs, (0., burn + count * dt), initial.ravel(), method='RK23',
-                         t_eval=burn + dt * np.arange(count), rtol=1e-3, atol=1e-6)
+def integrate_lo(initial):
+    count, shape, dt = SYSTEMS['lo']
+    solution = solve_ivp(lo_rhs, (0., count * dt), initial.ravel(), method='RK23',
+                         t_eval=dt * np.arange(count), rtol=1e-3, atol=1e-6)
     if not solution.success or len(solution.t) != count:
         raise RuntimeError(solution.message)
     return solution.y.T.reshape(count, *shape)
@@ -121,15 +104,9 @@ def prepare(system):
         work = Path(folder)
         if system == 'ks':
             download_ks(work)
-        elif system in ('lo', 'fhn'):
+        elif system == 'lo':
             with np.load(HERE / 'initial' / 'fields.npz') as initial:
-                save_runs(work, f'{system}.npy', shape, size, [initial[system]],
-                          lambda x: integrate_fields(system, x, size))
-            if system == 'fhn':
-                save_runs(work, 'fhn_extra.npy', shape, 600, [20261207],
-                          lambda seed: integrate_fields('fhn', fhn_initial(seed), 600, 100.))
-                save_runs(work, 'fhn_more.npy', shape, 724, range(20261208, 20261212),
-                          lambda seed: integrate_fields('fhn', fhn_initial(seed), 724, 100.))
+                save_runs(work, 'lo.npy', shape, size, [initial['lo']], integrate_lo)
         elif system == 'fhn_stable' and not (RAW / 'fhn_periodic.npy').exists():
             from .periodic_fhn import simulate
             solver = compile_solver('fhn_rk4', work)
