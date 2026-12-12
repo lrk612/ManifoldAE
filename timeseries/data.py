@@ -40,8 +40,8 @@ def download(name, root=ROOT):
     return path
 
 
-def load_data(name, root=ROOT):
-    """按原始行号划分训练、验证和测试集，仅用训练帧估计逐通道均值和标准差。"""
+def load_data(name, root=ROOT, *, return_times=False):
+    """按原始行号划分，仅用训练集标准化。可一并返回测试段采样序号。"""
     path = Path(root) / SOURCES[name][0]
     if not path.is_file():
         raise FileNotFoundError(f'Run python -m timeseries.data {name} first')
@@ -52,8 +52,10 @@ def load_data(name, root=ROOT):
         x = np.loadtxt(path, usecols=range(1, 22), **options)
         keep = (x != -9999).all(axis=1)
         keep[1:] &= dates[1:] != dates[:-1]
+        ticks = (dates - dates[0]) // np.timedelta64(10, 'm')
     else:
         x = np.loadtxt(path, delimiter=',')
+        ticks = np.arange(len(x))
         # 所有道路同时为零的帧按缺测处理，单通道零值保留。
         keep = (x != 0).any(axis=1) if name == 'traffic' else np.ones(len(x), dtype=bool)
     keep &= np.isfinite(x).all(axis=1)
@@ -63,7 +65,11 @@ def load_data(name, root=ROOT):
     splits = [x[a:b][keep[a:b]] for a, b in zip(bounds, bounds[1:])]
     mean, std = splits[0].mean(axis=0), splits[0].std(axis=0)
     std[std == 0] = 1
-    return tuple(((frames - mean) / std).astype(np.float32) for frames in splits)
+    data = tuple(((frames - mean) / std).astype(np.float32) for frames in splits)
+    if return_times:
+        start = bounds[2]
+        return (*data, ticks[start:][keep[start:]])
+    return data
 
 
 if __name__ == '__main__':

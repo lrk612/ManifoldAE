@@ -60,6 +60,46 @@ def plot_reconstruction(folder, truth, recovered):
     _save(fig, folder / 'reconstruction.png')
 
 
+def plot_trajectory(folder, truth, recovered, axes, times, system):
+    """同一段真实时间的观测与逐帧重建，沿用训练集的 PCA 轴。"""
+    if len(times) != len(truth) or truth.shape != recovered.shape:
+        raise ValueError('Expected aligned test frames, reconstructions and timestamps.')
+    # 取第一段连续 48 小时，包含起止帧。缺测前后不连线。
+    rate = 6 if system == 'weather' else 1
+    size = 48 * rate + 1
+    bounds = np.r_[0, np.flatnonzero(np.diff(times) != 1) + 1, len(times)]
+    starts = bounds[:-1][np.diff(bounds) >= size]
+    if not len(starts):
+        raise ValueError('No continuous 48-hour test interval.')
+    window = slice(starts[0], starts[0] + size)
+    hours = (times[window] - times[starts[0]]) / rate
+    real, recon = truth[window] @ axes, recovered[window] @ axes
+
+    fig, panels = plt.subplots(2, 2, figsize=(10, 6), height_ratios=[2.6, 1],
+                               layout='constrained')
+    panels[0, 1].sharex(panels[0, 0])
+    panels[0, 1].sharey(panels[0, 0])
+    for ax, points, title in zip(panels[0], (real, recon), ('Observed', 'Reconstructed')):
+        ax.plot(*points.T, color='#354457', lw=.9, alpha=.46)
+        dots = ax.scatter(*points.T, c=hours, cmap='viridis', s=13, linewidths=0, zorder=3)
+        ax.scatter(*points[[0, -1]].T, c=[0, 48], cmap='viridis', s=55,
+                   edgecolors='black', linewidths=.9, zorder=4)
+        ax.set(title=title, xlabel='PC 1', ylabel='PC 2')
+        ax.grid(alpha=.18)
+    fig.colorbar(dots, ax=panels[0].tolist(), ticks=np.arange(0, 49, 12), label='Elapsed hours')
+
+    # 在投影轨迹交叠的位置，可按相同时间点对照两个分量。
+    for i, ax in enumerate(panels[1]):
+        ax.plot(hours, real[:, i], color='#17669a', lw=1.5, label='Observed')
+        ax.plot(hours, recon[:, i], color='#bd4d23', lw=1.1, ls='--', label='Reconstructed')
+        ax.set(xlabel='Elapsed hours', xticks=np.arange(0, 49, 6), ylabel=f'PC {i + 1}')
+        ax.margins(x=0)
+        ax.grid(alpha=.18)
+    panels[1, 0].legend(loc='lower left', bbox_to_anchor=(0, 1), ncol=2, frameon=False)
+    fig.suptitle(f'{system.capitalize()}   ·   {size} frames at {60 // rate} min intervals')
+    _save(fig, folder / 'trajectory_pca.png')
+
+
 def plot_gates(folder, projected, weights):
     count = weights.shape[1]
     cols = min(12, int(np.ceil(np.sqrt(count))))

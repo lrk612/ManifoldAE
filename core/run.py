@@ -1,4 +1,4 @@
-"""两类数据共用的命令行、阶段权重和训练曲线。"""
+"""各类数据共用的命令行、阶段权重和训练曲线。"""
 
 import argparse
 from pathlib import Path
@@ -10,7 +10,7 @@ import numpy as np
 import torch
 
 
-def parse_args(description, systems):
+def parse_args(description, systems, log_subdir=''):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument('system', choices=systems)
     parser.add_argument('--stage', choices=('all', 'phase1', 'phase2', 'test'), default='all')
@@ -18,7 +18,8 @@ def parse_args(description, systems):
     parser.add_argument('--phase2-epochs', type=int)
     parser.add_argument('--seed', type=int, default=1)
     parser.add_argument('--device', default='cuda:0' if torch.cuda.is_available() else 'cpu')
-    parser.add_argument('--log-root', type=Path, default=Path(__file__).resolve().parents[1] / 'log')
+    root = Path(__file__).resolve().parents[1] / 'log' / log_subdir
+    parser.add_argument('--log-root', type=Path, default=root)
     args = parser.parse_args()
     args.dimension, phase1_epochs, phase2_epochs = systems[args.system]
     if args.phase1_epochs is None:

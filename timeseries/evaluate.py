@@ -6,11 +6,11 @@ import numpy as np
 import torch
 
 from pde.evaluate import SAMPLES, gate_weights, generation_distance, reconstruct, sample
-from .plots import plot_gates, plot_reconstruction, plot_samples
+from .plots import plot_gates, plot_reconstruction, plot_samples, plot_trajectory
 
 
 @torch.no_grad()
-def evaluate(system, test, base, mixture, split_time, axes, folder, output):
+def evaluate(system, test, times, base, mixture, split_time, axes, folder, output):
     # 与 PDE 同样按通道数归一化 W1。标准化后训练段 RMS 为 1。
     selected = torch.linspace(0, len(test) - 1, SAMPLES, device=test.device).long()
     truth = test[selected]
@@ -29,7 +29,9 @@ def evaluate(system, test, base, mixture, split_time, axes, folder, output):
         reference, generated = truth.cpu().numpy(), samples.cpu().numpy()
         np.savez_compressed(path / 'sampled.npz', gt_high=reference, sampled_high=generated)
         plot_samples(path, reference, generated, frames.numpy(), axes.numpy())
-        plot_reconstruction(path, test.cpu().numpy(), recovered.cpu().numpy())
+        original, decoded = test.cpu().numpy(), recovered.cpu().numpy()
+        plot_reconstruction(path, original, decoded)
+        plot_trajectory(path, original, decoded, axes.numpy(), times, system)
 
     # 两个采样模式共用同一个 gate，图中均展示硬选择前的概率。
     weights = gate_weights(mixture, test)

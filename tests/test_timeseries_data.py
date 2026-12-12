@@ -29,7 +29,8 @@ class TimeSeriesDataTests(unittest.TestCase):
             for date, row in zip(dates, x):
                 print(date, *row, sep=',', file=file)
 
-        splits = load_data('weather', self.root)
+        *splits, ticks = load_data('weather', self.root, return_times=True)
+        np.testing.assert_array_equal(ticks, [16, 17, 19])
         train = np.delete(x[:14], 2, axis=0)
         for actual, raw in zip(splits, (train, x[15:16], x[[16, 17, 19]])):
             self.assertEqual(actual.dtype, np.float32)

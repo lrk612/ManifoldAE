@@ -49,6 +49,25 @@ class GenerationTests(unittest.TestCase):
         torch.testing.assert_close(hard, model.autoencoder.decode(outputs[torch.arange(len(x)), selected]))
         torch.testing.assert_close(soft, model.autoencoder.decode((outputs * gate[..., None]).sum(1)))
 
+    @unittest.skipUnless(torch.cuda.is_available(), 'requires CUDA')
+    def test_phase2_graph_including_partial_batch(self):
+        # 首轮正常更新，后续轮次复用图；不足整批的尾部仍然参与更新。
+        x = torch.randn(71, 21)
+
+        def fit(graph, device):
+            torch.manual_seed(1)
+            model = MoE_BottleneckNet(21, intrinsic_dim=3, n_experts=6).to(device)
+            history = phase2.train(x, model, n_epochs=4, batch_size=16,
+                                   t_speciation=.25, cuda_graph=graph)
+            return model.state_dict(), history
+
+        for index in range(min(2, torch.cuda.device_count())):
+            device = f'cuda:{index}'
+            eager, a = fit(False, device)
+            captured, b = fit(True, device)
+            np.testing.assert_allclose(a, b, rtol=1e-6)
+            torch.testing.assert_close(eager, captured)
+
     def test_native_grids(self):
         for height, width in ((100, 100), (128, 128), (200, 100)):
             model = SpatialMoEBottleneckNet((2, height, width))

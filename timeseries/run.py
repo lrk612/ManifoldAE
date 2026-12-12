@@ -9,12 +9,8 @@ from .data import load_data
 from .dimension import estimate
 
 
-# 每个阶段约 36,000 次参数更新，批量为 256。专家维度由 Phase 1 测量。
-SYSTEMS = {
-    'weather': (None, 250, 250),
-    'electricity': (None, 500, 500),
-    'traffic': (None, 750, 750),
-}
+# 专家维度由 Phase 1 测量。每轮遍历全部有效训练帧。
+SYSTEMS = {name: (None, 1000, 1000) for name in ('weather', 'electricity', 'traffic')}
 
 
 def trained_dimension(folder):
@@ -32,10 +28,10 @@ def trained_dimension(folder):
 
 
 def main():
-    args = parse_args(__doc__, SYSTEMS)
+    args = parse_args(__doc__, SYSTEMS, log_subdir='timeseries_1000')
     torch.set_num_threads(2)
     torch.manual_seed(args.seed)
-    train, valid, test = load_data(args.system)
+    train, valid, test, times = load_data(args.system, return_times=True)
     points = torch.from_numpy(train)
     width = points.shape[1]
     folder = args.log_root / args.system / f'x{width}_z64' / f'seed{args.seed}'
@@ -64,14 +60,14 @@ def main():
 
     def fit_phase2():
         return phase2.train(points, model, n_epochs=args.phase2_epochs, batch_size=256,
-                            t_speciation=ts)
+                            t_speciation=ts, cuda_graph=True)
 
     fit_or_load(model, output / 'MoE', fit_phase2 if args.stage in ('all', 'phase2') else None,
                 ('Diffusion', 'Balance', 'Sharpness'))
     check_backbone(base, model)
     if args.stage in ('all', 'test'):
         from .evaluate import evaluate
-        evaluate(args.system, torch.from_numpy(test).to(args.device), base, model.eval(),
+        evaluate(args.system, torch.from_numpy(test).to(args.device), times, base, model.eval(),
                  ts, axes, folder, output)
 
 

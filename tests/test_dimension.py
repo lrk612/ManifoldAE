@@ -7,7 +7,7 @@ import unittest
 import numpy as np
 import torch
 
-from timeseries.dimension import dimensions, spectra
+from timeseries.dimension import dimensions, spectra, tail_bends
 from timeseries.run import trained_dimension
 
 
@@ -45,3 +45,15 @@ class DimensionTests(unittest.TestCase):
                 trained_dimension(folder)
             model.touch()
             self.assertEqual(trained_dimension(folder), 8)
+
+    def test_tail_bend(self):
+        # 谱首有很大的落差，谱尾最后八个分量另有一段陡降。
+        i = np.arange(120)
+        tail = 1 + 2 * i - 1.9 * np.maximum(i - 7.5, 0)
+        spectrum = tail[::-1].copy()
+        spectrum[0] += 30
+        values = spectrum[None]
+        np.testing.assert_array_equal(dimensions(values), [119])
+        for span in (21, 32, 48, 64):
+            np.testing.assert_array_equal(tail_bends(values, span), [8])
+        self.assertIsNone(tail_bends(values[:, -21:]))
