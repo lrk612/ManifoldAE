@@ -400,20 +400,15 @@ $$
 
 > 给定仅能观测到的高维数据样本及其本征维度，如何利用扩散模型学习数据分布及其局部几何结构，并通过混合专家机制，自适应地发现一组拓扑平凡、内部可逆、相互光滑兼容的低维局部坐标系，从而实现复杂流形的无撕裂、无折叠表示，并支持生成与动力学建模？
 
-用一个数学表达概括我们的最终目标就是
+我们的最终目标可以概括为五个条件。
 
-$$
-\boxed{
-\begin{gathered}
-\mathcal M=\bigcup_{k=1}^{K}U_k\\[4pt]
-\phi_k:U_k\xrightarrow{\mathrm{diffeo}}B^d\\[4pt]
-\psi_k=\phi_k^{-1}\\[4pt]
-\tau_{ji}=\phi_j\circ\psi_i
-\quad\text{is a diffeomorphism}\\[4pt]
-\overline{A_k}\subset U_k
-\end{gathered}
-}
-$$
+| 条件 | 数学表达 |
+|---|---|
+| 所有局部区域覆盖整个流形 | $\mathcal{M}=\bigcup_{k=1}^{K} U_k$ |
+| 每个局部坐标映射都是微分同胚 | $\phi_k: U_k \to B^d$ |
+| 解码器是编码器的逆映射 | $\psi_k=\phi_k^{-1}$ |
+| 重叠区域上的过渡映射是微分同胚 | $\tau_{ji}=\phi_j\circ\psi_i$ |
+| 专家的有效区域包含其路由区域的闭包 | $\overline{A_k}\subset U_k$ |
 
 其中每个专家的连续潜在维度始终严格等于 $d$。
 
