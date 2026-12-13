@@ -13,7 +13,7 @@ TRAIN_COUNT = 4096
 SYSTEMS = {
     'lo': (10000, (2, 100, 100), .02),
     'ks': (6565, (1, 64), .05),
-    'fhn_stable': (5632, (2, 128, 128), .1),
+    'fhn': (5632, (2, 128, 128), .1),
     'cylinder': (500, (2, 200, 100), 200.),
 }
 
@@ -60,10 +60,10 @@ def _cylinder_snapshots(train, shape):
 def load_data(system, device='cpu'):
     """Return flattened native fields. Only diffusion_train is used for fitting."""
     length, shape, dt = SYSTEMS[system]
-    filename = {'ks': 'ksdataBurstingBalanced.mat', 'fhn_stable': 'fhn_periodic.npy'}
+    filename = {'ks': 'ksdataBurstingBalanced.mat'}
     source = RAW / filename.get(system, f'{system}.npy')
     values = _read(source, (length, *shape))
-    a, b = (4096, 4608) if system == 'fhn_stable' else (int(.6 * length), int(.8 * length))
+    a, b = (4096, 4608) if system == 'fhn' else (int(.6 * length), int(.8 * length))
     ranges = {'train': (0, a), 'val': (a, b), 'test': (b, length)}
     train = values[:a]
     if system == 'lo':
