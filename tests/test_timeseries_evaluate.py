@@ -12,7 +12,8 @@ import torch
 
 from core.model import MoE_BottleneckNet
 from pde.evaluate import reconstruct
-from timeseries.evaluate import _measure, evaluate
+from timeseries.evaluate import _measure, decode, evaluate
+from timeseries.temporal import TemporalNet
 
 
 class TimeSeriesEvaluationTests(unittest.TestCase):
@@ -35,6 +36,18 @@ class TimeSeriesEvaluationTests(unittest.TestCase):
             e = (reconstruct(net, x, hard) - x).double().square()
             self.assertAlmostEqual(full[i], e.mean().sqrt().item(), places=6)
             self.assertAlmostEqual(end[i], e[:, :2].mean().sqrt().item(), places=6)
+
+    @torch.no_grad()
+    def test_temporal_soft_and_top1(self):
+        model = MoE_BottleneckNet(48, intrinsic_dim=2, n_experts=4)
+        model.autoencoder = base = TemporalNet(2)
+        x = torch.randn(9, 48)
+        y, gate = decode(x, base, model)
+        h = base.encode(.99 * x, x.new_full((len(x), 1), .99))
+        predictions = torch.stack([base.decode(expert(h)[0]) for expert in model.moe.experts], dim=1)
+        torch.testing.assert_close(y[0], base.decode(h))
+        torch.testing.assert_close(y[1], (gate[..., None] * predictions).sum(1))
+        torch.testing.assert_close(y[2], predictions[torch.arange(len(x)), gate.argmax(1)])
 
     def test_cpu_outputs(self):
         x = torch.randn(205, 6)
