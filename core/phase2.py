@@ -8,6 +8,13 @@ from torch.utils.data import BatchSampler, DataLoader, RandomSampler
 from .sampling import euler
 
 
+def shared_time(x, t_speciation, t_eps=0.01):
+    """同批共享扩散时间，使门控均衡项只比较同一噪声强度下的样本。"""
+    u = torch.rand((1, 1), device=x.device)
+    t = (t_speciation + u * (1 - t_speciation)).clamp(t_eps, 1 - t_eps)
+    return t.expand(len(x), 1)
+
+
 def train(high_data, model, pred_type='x', loss_type='v', n_epochs=500, batch_size=64,
           lr=1e-3, t_eps=1e-2, t_speciation=None, cuda_graph=False):
     if t_speciation is None or not 0 <= t_speciation < 1:
@@ -26,8 +33,7 @@ def train(high_data, model, pred_type='x', loss_type='v', n_epochs=500, batch_si
     model.autoencoder.eval()
 
     def backward(x_0):
-        u = torch.rand((x_0.shape[0], 1), device=device)
-        t = (t_speciation + u * (1 - t_speciation)).clip(t_eps, 1 - t_eps)
+        t = shared_time(x_0, t_speciation, t_eps)
         epsilon = torch.randn_like(x_0)
         x_t = t * x_0 + (1 - t) * epsilon
         h = model.autoencoder.encode(x_t, t)

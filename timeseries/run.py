@@ -28,8 +28,9 @@ def main():
     print('DATA', name, group, 'TNC', (ds.T, ds.N, ds.C), 'M', ds.M, 'counts',
           len(ds.train), len(ds.val), len(ds.test), flush=True)
     folder = args.log_root / group / name / f'x{ds.width}_z64' / f'seed{args.seed}'
-    folder.mkdir(exist_ok=True, parents=True)
-    d, ts, mean, axes, sample = geometry(ds, folder)
+    run = folder / 'shared_t'
+    run.mkdir(exist_ok=True, parents=True)
+    d, ts, mean, axes, sample = geometry(ds, run)
     print(f'GEOM {name} d={d} K={2*d} width={ds.width} ts={ts:.6f}', flush=True)
 
     torch.manual_seed(args.seed)
@@ -41,7 +42,7 @@ def main():
     fit_or_load(base, folder, phase1 if args.stage in ('all', 'phase1') else None, ('v-loss',))
     base.eval()
     if args.stage in ('phase1', 'all'):
-        plot_spectrum(base, sample, folder)
+        plot_spectrum(base, sample, run)
     if args.stage == 'phase1':
         return
 
@@ -49,7 +50,7 @@ def main():
     model = MoE_BottleneckNet(ds.width, intrinsic_dim=d, n_experts=2*d)
     model.autoencoder = copy.deepcopy(base)
     model.to(device)
-    output = folder / f'K{2*d}D{d}'
+    output = run / f'K{2*d}D{d}'
 
     def phase2():
         return fit(ds, model, args.phase2_epochs, args.seed, ts)
@@ -59,7 +60,7 @@ def main():
     check_backbone(base, model)
     if args.stage in ('test', 'all'):
         from .evaluate import evaluate
-        evaluate(ds, base, model.eval(), ts, mean, axes, folder, output)
+        evaluate(ds, base, model.eval(), ts, mean, axes, run, output)
     print('FINISHED', name, flush=True)
 
 

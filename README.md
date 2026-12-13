@@ -1,3 +1,54 @@
+## Phase 2 批内共享扩散时间
+
+### 按去噪阶段分工的现象
+
+目标是让每个专家学习原始流形上的一张局部坐标图（chart）。检验这种分工时，可以固定一组干净样本 $x_0$ 和噪声 $\epsilon$，只改变扩散时间 $t$，观察同一批点在 $x_t=t x_0+(1-t)\epsilon$ 下的路由。
+
+在 PEMS03 的前向加噪诊断中，$t=0.50$ 时几乎所有样本都选专家 8，$t=0.95$ 时几乎全部转向专家 12。合并不同时间统计，两个专家都在工作。固定时间后，不同位置的样本却很少分给不同专家。这个现象说明，仅看总体负载均衡，无法判断模型是否学到了不同的 chart。
+
+### 信息论分析
+
+记 $T$ 为扩散时间，$X_T$ 为加噪观测，$h=E(X_T,T)$，$g=g(h)$ 为门控概率。令 $Z$ 按 $g$ 随机选择专家。这里分析训练时的软路由，前面的 Top1 只用于观察分工。
+
+当每个样本独立采样 $t$ 时，批内均值混合了不同去噪阶段。忽略有限批量的估计偏差，锐化项和负载均衡项之和为
+
+$$
+\mathcal R_{\mathrm{mix}}
+= \mathbb E[H(g)]-H(\mathbb E[g])
+= H(Z\mid X_T,T)-H(Z)
+= -I(Z;X_T,T).
+$$
+
+由于门控只通过 $h$ 选择专家，$I(Z;h)=I(Z;X_T,T)$。按互信息链式法则可得
+
+$$
+I(Z;X_T,T)=I(Z;T)+I(Z;X_T\mid T).
+$$
+
+第一项度量专家选择与去噪阶段的关联，第二项度量固定时间后专家选择与加噪观测的关联。最小化混合时间的正则项，两种分工都能降低损失。例如，两个等概率的时间段各自固定选择一个不同的专家，混合计算得到 $-\log 2$，即使每个时间段内完全没有按样本分工。
+
+### 训练策略
+
+Phase 2 每次更新只采样一个 $t$，整批共享，下次更新重新采样。每个样本仍独立采样高斯噪声 $\epsilon_i$。单个样本的扩散时间分布不变，变化的是计算平均门控概率时放在一起的样本。在同一批的 $B$ 个样本上计算
+
+$$
+\bar g_t=\frac{1}{B}\sum_{i=1}^{B}g_i,\qquad
+\widehat{\mathcal R}_t=\frac{1}{B}\sum_{i=1}^{B}H(g_i)-H(\bar g_t).
+$$
+
+对应的总体目标为
+
+$$
+\mathcal R_{\mathrm{shared}}
+=\mathbb E_T\left[\mathbb E[H(g)\mid T]-H(\mathbb E[g\mid T])\right]
+=-I(Z;X_T\mid T)
+=\mathcal R_{\mathrm{mix}}+I(Z;T).
+$$
+
+上例中，按时间分工的正则项变为 0。同一时间内若两个专家分别明确负责一半样本，正则项仍为 $-\log 2$。代码沿用原有熵公式，只改变批次内的时间采样方式。
+
+这一改动消除了单靠时间分工获得的均衡收益。这里最大化的是 $I(Z;X_T\mid T)$，并未直接优化干净样本对应的 $I(Z;X_0\mid T)$。门控仍可能按噪声分组，因此还需检查同一点在不同噪声下的路由稳定性，以及相邻区域的坐标衔接。
+
 ## 数据生成与划分
 
 ### 流形与 Lorenz
@@ -118,7 +169,7 @@ $$
 
 [时间序列训练](timeseries/train.py)每轮固定更新 72 次，Phase 1 和 Phase 2 分别更新 144,000 和 72,000 次。GPU 上两个阶段均从第二轮开始使用 CUDA Graph，每次更新重新采样扩散时间和噪声。
 
-**[Phase 1](core/phase1.py)** 训练 $E,D$。采样 $\epsilon\sim\mathcal N(0,I)$ 和 $t\sim U[0,1]$，将 $t$ 截断到 $[0.01,0.99]$。模型预测 $x$，损失在速度空间计算。
+**[Phase 1](core/phase1.py)** 训练 $E,D$。每个样本独立采样 $\epsilon\sim\mathcal N(0,I)$ 和 $t\sim U[0,1]$，将 $t$ 截断到 $[0.01,0.99]$。模型预测 $x$，损失在速度空间计算。
 
 $$
 x_t=t x+(1-t)\epsilon,\qquad h=E(x_t,t),\qquad
@@ -129,14 +180,16 @@ $$
 \mathcal L_1=\mathbb E[\ell(D(h))]
 $$
 
-**[Phase 2](core/phase2.py)** 冻结 $E,D$，训练门控与专家。设观测协方差的最大特征值为 $\lambda_{\max}$，取 $t_s=1/(1+\sqrt{\lambda_{\max}})$。采样 $t\sim U[t_s,1]$ 后做相同截断。各专家单独经过共享解码器，再按门控概率加权各自的损失。
+**[Phase 2](core/phase2.py)** 冻结 $E,D$，训练门控与专家。设观测协方差的最大特征值为 $\lambda_{\max}$，取 $t_s=1/(1+\sqrt{\lambda_{\max}})$。每批采样一次 $t\sim U[t_s,1]$ 后做相同截断，批内噪声逐样本独立。各专家单独经过共享解码器，再按门控概率加权各自的损失。
 
 $$
 \mathcal L_2=\mathbb E\left[\sum_{k=1}^{K}g_k(h)\,\ell(D(A_k(h)))\right]
-+0.01\left(\mathbb E[H(g)]-H(\bar g)\right)
++0.01\,\mathbb E_{\mathrm{batch}}[\widehat{\mathcal R}_t]
 $$
 
-$H$ 为熵，$\bar g$ 为批内平均门控概率。逐专家损失对门控和专家都回传梯度。
+$H$ 为熵。逐专家损失对门控和专家都回传梯度。[流形与 PDE](core/phase2.py) 和[时间序列](timeseries/train.py)共用同一时间采样函数。Phase 1、网络结构、损失系数和测试采样方式保持不变。
+
+训练时复用原目录中的 Phase 1 权重。在每个 `seedN/` 目录下，使用 `shared_t/` 单独存放本策略的 Phase 2 权重与评测输出，避免自动加载逐样本采样时间的 MoE 权重。
 
 ## 测试策略
 
@@ -159,7 +212,7 @@ Soft（MoE）和 Top1（MoE Hard）使用同一份 Phase 2 权重。Soft 先加�
 
 ## 测试结果
 
-各项指标均为单次实验值，越小越好。
+下表为 `master` 分支逐样本独立采样扩散时间的基线。各项指标均为单次实验值，越小越好。批内共享时间的完整结果待评测。
 
 ### 流形与 Lorenz 的生成距离
 
@@ -209,7 +262,7 @@ Soft（MoE）和 Top1（MoE Hard）使用同一份 Phase 2 权重。Soft 先加�
 
 ### 时间序列可视化
 
-`log/timeseries/<类别>/<命令名>/x<展平维度>_z64/seed1/` 保存 Phase 1 输出、近邻 MLE 曲线 `id_mle.png` 和预测噪声谱 `id_spectrum.png`。其下的 `K<专家数>D<专家维度>/MoE/` 和 `MoE_hard/` 分别保存 Soft 和 Top1 结果。
+`log/timeseries/<类别>/<命令名>/x<展平维度>_z64/seed1/shared_t/` 保存 Phase 1 评测输出、近邻 MLE 曲线 `id_mle.png` 和预测噪声谱 `id_spectrum.png`。其下的 `K<专家数>D<专家维度>/MoE/` 和 `MoE_hard/` 分别保存 Soft 和 Top1 结果。
 
 - `sample.png` 用训练样本的前两个主成分对比测试样本与独立生成样本。`trajectories.gif` 展示一个样本的去噪过程。
 - `reconstruction.png` 对比真实值和重建值。取首个有测试样本的节点，使用最长连续段的前 4,096 个样本，最多展示 4 个变量。`trajectory_pca.png` 展示其中前 288 个样本的真实轨迹和重建轨迹，按时间着色。

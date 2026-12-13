@@ -2,14 +2,18 @@
 
 import torch
 
+from core.phase2 import shared_time
+
 
 PHASE1_EPOCHS, PHASE2_EPOCHS = 2000, 1000
 STEPS, BATCH = 72, 256
 
 
 def losses(model, x, ts):
-    u = torch.rand(len(x), 1, device=x.device)
-    t = (u if ts is None else ts + (1-ts)*u).clamp(.01, .99)
+    if ts is None:
+        t = torch.rand(len(x), 1, device=x.device).clamp(.01, .99)
+    else:
+        t = shared_time(x, ts)
     eps = torch.randn_like(x)
     xt = t*x + (1-t)*eps
     if ts is None:

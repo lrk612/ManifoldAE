@@ -42,7 +42,8 @@ def main():
     dimension = args.dimension
     experts = dimension * 2
     base = args.log_root / args.system / f'x{features}_z{HIDDEN}' / f'seed{args.seed}'
-    output = base / f'K{experts}D{dimension}'
+    run = base / 'shared_t'
+    output = run / f'K{experts}D{dimension}'
     base.mkdir(parents=True, exist_ok=True)
 
     # 仅使用训练帧估计均值与尺度。
@@ -105,7 +106,7 @@ def main():
     check_backbone(phase1, phase2)
     if args.stage in ('all', 'test'):
         from .evaluate import evaluate
-        evaluate(args.system, data, phase1.eval(), phase2.eval(), center, scale, ts, axes, base, output)
+        evaluate(args.system, data, phase1.eval(), phase2.eval(), center, scale, ts, axes, run, output)
 
 
 if __name__ == '__main__':

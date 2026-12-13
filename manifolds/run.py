@@ -67,6 +67,8 @@ def main():
         return phase2.train(high, model, n_epochs=args.phase2_epochs, batch_size=256,
                             lr=1e-3, t_speciation=ts)
 
+    # 复用 Phase 1，隔离不同时间采样策略的 MoE 权重和评测输出。
+    folder = folder / "shared_t"
     fit_or_load(model, folder / "MoE", fit_phase2 if args.stage in ("all", "phase2") else None,
                 ("Diffusion", "Balance", "Sharpness"))
     check_backbone(base, model)
