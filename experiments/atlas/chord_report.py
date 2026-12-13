@@ -12,7 +12,7 @@ def variant(tag):
     return {'combinedG':'original','midpointH':'midpoint','footH':'foot'}[key]
 
 
-def summary(folder,samples):
+def summary(folder,samples,identify=variant):
     pairs = rows(folder/'pairs.csv')
     for t in rows(folder/'tests.csv'):
         tag = t['tag']
@@ -20,7 +20,7 @@ def summary(folder,samples):
         if len(use)!=int(t['K']):
             raise ValueError('Expected one measurement per expert.')
         row = dict(name=t['name'],K=t['K'],seed=folder.name[1:] if folder.name.startswith('s') else 1,
-                   variant=variant(tag),tag=tag,split=t['split'])
+                   variant=identify(tag),tag=tag,split=t['split'])
         for k in ('n','accepted','no_expert','owner_bad','actual_bad','actual_max','switches',
                   'both','gap_max','side_max','transition_max','transition_c1_p95',
                   'transition_c1_max','cycle_jac_p95','soft','hard'):

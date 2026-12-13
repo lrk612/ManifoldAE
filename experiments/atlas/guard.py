@@ -12,6 +12,7 @@ from learn import experts
 from optimization import optimize
 from verify import encode
 from chord import ChordBank
+from normal_bundle import bundle_loss
 
 
 def distances(x):
@@ -97,7 +98,7 @@ def bridge(net,h,x,seam,direction,radius2):
     return endpoint+.05**2*first
 
 
-def differential(net,x,k,span):
+def differential(net,x,k,span,radius2=None,noise=None):
     """Compute the inverse and symmetry defects without forming an ambient Hessian."""
     base,moe = net.autoencoder,net.moe
     points = x.detach().requires_grad_(True)
@@ -118,6 +119,8 @@ def differential(net,x,k,span):
     # Only compare directions in the linear span of observed training variation.
     j = (span.T@t)@(b@span)
     symmetry = (j-j.transpose(1,2)).square().sum((1,2)).mean()/(2*len(eye))
+    if radius2 is not None:
+        return inverse,symmetry,bundle_loss(net,points,k,z,y,t,span,radius2,noise)
     return inverse,symmetry
 
 
@@ -133,10 +136,11 @@ def fit(net,x,ts,cfg):
     row = torch.arange(b,device=x.device)
     m = b//4
     d = moe.experts[0].encoder[-1].out_features
-    use_chord = cfg.mode in ('foot','midpoint')
-    use_diff = cfg.mode in ('inverse','normal') or use_chord
+    use_chord = cfg.mode in ('foot','midpoint','foot_tube')
+    use_bundle = cfg.mode in ('stationary','tube','foot_tube')
+    use_diff = cfg.mode in ('inverse','normal') or use_chord or use_bundle
     if use_chord:
-        extra = ChordBank(net,x,h,region,cfg.mode,m)
+        extra = ChordBank(net,x,h,region,cfg.mode.split('_')[0],m)
     if use_diff:
         _,singular,vt = torch.linalg.svd(x-x.mean(0),full_matrices=False)
         span = vt[singular>1.e-5*singular[0]].T.contiguous()
@@ -160,7 +164,8 @@ def fit(net,x,ts,cfg):
         j = region.near[ix,torch.randint(region.near.shape[1],(b,),device=x.device)]
         u = torch.randint(len(x),(b,),device=x.device)
         t = .01+.98*torch.rand((b,1),device=x.device)
-        noisy = base.encode(t*x[u]+(1.-t)*torch.randn_like(x[u]),t)
+        eps = torch.randn_like(x[u])
+        noisy = base.encode(t*x[u]+(1.-t)*eps,t)
         p = moe.gate(noisy).softmax(1)
         selected = (p.cumsum(1)<torch.rand_like(t)).sum(1).clamp_max(p.shape[1]-1)
         old = experts(teacher.moe,noisy)[0][row,selected]
@@ -194,7 +199,12 @@ def fit(net,x,ts,cfg):
         if use_chord:
             loss = loss+2*extra.loss(net,x,h)
         if use_diff:
-            inverse,symmetry = differential(net,x[i[:m]],k[:m],span)
+            if use_bundle:
+                perturb = None if cfg.mode=='stationary' else eps[:m]
+                inverse,symmetry,prior = differential(net,x[i[:m]],k[:m],span,radius2,perturb)
+                loss = loss+4*prior
+            else:
+                inverse,symmetry = differential(net,x[i[:m]],k[:m],span)
             defect = inverse if cfg.mode=='inverse' else inverse+symmetry
             loss = loss+.25*.05**2*defect
         loss.backward()
@@ -220,7 +230,8 @@ if __name__=='__main__':
     p.add_argument('name',choices=('ks','lorenz'))
     p.add_argument('tag')
     p.add_argument('start')
-    p.add_argument('mode',choices=('mean','focus','bridge','inverse','normal','foot','midpoint'))
+    p.add_argument('mode',choices=('mean','focus','bridge','inverse','normal','foot','midpoint',
+                                   'stationary','tube','foot_tube'))
     p.add_argument('--steps',type=int,default=5000)
     p.add_argument('--batch',type=int,default=128)
     p.add_argument('--device',default='cuda')

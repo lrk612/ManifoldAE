@@ -930,6 +930,95 @@ KS 和 Lorenz 使用原方法，解析曲面使用 matched12/refine0。所有区
 
 LO 现有两条曲线在检查范围内无法靠重分配专家或重新选坐标覆盖测试集。Cylinder 的 matched 曲线则有可达的低误差。以上数值使用双精度，没有定向舍入。结论仅针对固定权重、指定区间内的 Hard 解码，不限制 Soft 混合、更换权重或区间外的外推。
 
+### 固定路由后，问题出在坐标还是解码
+
+用原方法（normal 加 clean）固定共享编码器和门控，在同一批候选域内比较。这里的违规对均指残差割线比 $\rho\ge 1$ 的点对。每个候选专家分别计数，重叠区域的点对可以被多次计入。Hard 重建只计门控选中的专家。
+
+#### 直接检查坐标
+
+设 $z=\phi_k(x)$，$y=\psi_k(z)$，$T=D\psi_k(z)$。对每个违规对，分别检查解码后的距离增益 $\|\Delta y\|/\|\Delta x\|$，以及两个端点处的 $\|T_i\Delta z\|/\|\Delta x\|$。三项都不超过 0.1，且坐标斜率 $\|\Delta z\|/\|\Delta x\|$ 不超过本专家训练近邻斜率中位数的 10%，记为强压缩。三项都至少为 0.5 时记为保持分离。分类只用于描述有限样本。
+
+再用一次 Gauss–Newton 更新，检查同一解码器有没有更好的局部坐标。取 $s$ 为 $T$ 各列平方范数的均值，计算
+
+$$
+z'=z+(T^\top T+10^{-8}sI)^{-1}T^\top(x-y).
+$$
+
+仅当该点重建误差严格下降才接受。训练和留出两侧都更新，专家归属不变。这一步直接使用待重建的干净观测，仅作诊断，未参与采样、训练或其他表格的推理。表中取微调种子 1，Lorenz 仅用新增初值批次 20261217，每行 20,000 帧。箭头表示更新前后。
+
+| 系统 | 留出内部与跨集合计 | 其中强压缩，更新前 | 其中保持分离，更新前 | 训练内部 | Hard NRMSE |
+|---|---:|---:|---:|---:|---:|
+| KS 主轨迹后段 | 2 → 46 | 0 | 0 | 0 → 59 | 0.00437 → 0.00359 |
+| KS 微扰轨迹 | 14,095 → 7,717 | 367 | 7,315 | 0 → 59 | 0.01433 → 0.01211 |
+| Lorenz K8 | 81 → 1 | 41 | 0 | 0 → 0 | 0.00757 → 0.00742 |
+| Lorenz K22 | 81 → 2 | 34 | 4 | 0 → 0 | 0.00817 → 0.00803 |
+| Lorenz K23 | 150 → 0 | 51 | 1 | 0 → 0 | 0.00796 → 0.00768 |
+| Lorenz K30 | 284 → 85 | 28 | 144 | 0 → 1 | 0.00690 → 0.00665 |
+
+[逐专家方向统计](results/secant_origin.csv)和[单步校正结果](results/stationarity.csv)中，KS 的两行共享一套训练点。原方法在 KS 微扰集上有 4,015 对重建差向量与观测差向量反向（内积为负），这个条件与表内分类可以重叠。未发现坐标斜率小于等于 $10^{-10}$ 的点对。Lorenz 前三组的大部分违规能通过移动坐标消除。KS 则显示逐点变准依然能破坏相邻点之间的相对位置。
+
+![KS 末层校正、Lorenz 单步诊断与 LO 配对实验](results/inverse_fit.png)
+
+#### 只校正专家编码器的最后一层
+
+令 $a(x)$ 为最后一层的输入，补一个常数 1，把偏置合入 $W$，于是 $z=Wa(x)$。固定解码器、门控与其余网络。对中心化的训练观测取奇异值大于最大值 $10^{-5}$ 倍的方向，组成正交基 $V$，维数 $r$ 在 KS 为 15，在 Lorenz 为 3。这是全体观测的线性张成空间近似，专家坐标仍为二维。每个专家独立求解
+
+$$
+\min_{\Delta W}\ \frac{1}{n}\sum_i
+\left[\|T_i\Delta W a_i-b_i\|^2+
+\lambda\sum_{v\in V}\|T_i(W+\Delta W)Da_i[v]-v\|^2\right].
+$$
+
+第一项控制重建的变化。第二项让解码后的微分尽量恢复输入方向，垂直于 $T_i$ 列空间的分量在这次拟合中是常数。以扩散训练点的中心化均方根半径 $R$ 为单位。仅拟合位置时取 $b_i=x_i-y_i,\lambda=0$。仅拟合微分时取 $b_i=0,\lambda=(0.025R)^2/r$。联合拟合取非零的两项。正规方程加对角均值 $10^{-5}$ 倍的岭项。
+
+从步长 1 依次减半到 $1/1024$，最后允许原权重。末层舍入至单精度后检查非线性解码。候选域内每个训练点的重建误差不超过 $0.05R$，所有非重复训练点对满足 $\rho<1$，该专家输出变化的均方根不超过 $0.005R$。KS 测试 NRMSE 另沿用主训练轨迹均匀抽取的 2,048 帧作为尺度。
+
+带噪保护组再对每个训练点采两次噪声，$t$ 从专家启用时刻到 0.99 均匀抽取。用本专家归一化后的门控权重平均带噪输出的一阶变化平方，加入上式。另抽两次噪声检查实际解码的加权均方根变化不超过 $0.005R$。拟合与检查的种子分别为 17 和 31。这是平均约束，无法保证每条生成轨迹不变。推理均使用原流程，Soft 输出为 $\sum_k g_k D(A_k(h))$。
+
+[末层校正](results/inverse_layers.csv)与[配对评测](results/inverse_fit.csv)中，KS 取五个微调种子的均值。前四列评测同一批 8,988 帧微扰数据。最后一列用主轨迹测试集和相同初始噪声比较生成距离，每组权重只采样一次。
+
+| KS K4D2 | 留出内部违规对 | 训练与留出违规对 | 邻域失败帧 | Hard NRMSE | Soft 生成距离 |
+|---|---:|---:|---:|---:|---:|
+| 原方法 | 9,822.8 | 4,298.0 | 130.4 | 0.01453 | 0.1772 |
+| 仅位置 | 10,986.2 | 5,012.8 | 124.0 | 0.01410 | 0.2115 |
+| 仅微分 | 7,355.4 | 3,645.4 | 123.4 | 0.01430 | 0.1687 |
+| 联合 | 9,021.2 | 4,456.6 | 120.8 | 0.01390 | 0.9869 |
+| 仅微分，加带噪保护 | 9,364.0 | 4,194.4 | 128.6 | 0.01449 | 0.1764 |
+| 联合，加带噪保护 | 9,648.2 | 4,357.6 | 129.2 | 0.01425 | 0.1776 |
+| 垂足后仅微分 | 8,060.8 | 4,255.8 | 127.2 | 0.01478 | 0.2368 |
+
+仅拟合微分时，KS 主轨迹后段的跨集违规从每次 2 对降到 1 对，切换仍为 9/9。微扰轨迹上平均每 144 次切换有 135.4 次双侧通过，与原方法相同。联合拟合的五次 Soft 生成距离均超过 0.92，加入带噪保护后均低于 0.18。
+
+另从同一 grow 起点训练 5,000 步，在原损失上加 $4\|P_T(x-y)\|^2/R^2$，其中 $P_T=T(T^\top T+10^{-5}sI)^{-1}T^\top$，投影矩阵停止梯度。第二组再沿近似法向对 $y$ 做正负 $0.025R$ 扰动，压低重新编码后由 $T$ 映回的坐标变化。第三组再加垂足约束。三组均使用相同的 clean 投影。KS 种子 1 的微扰内部违规依次为 13,487、17,890、18,561 对，均高于同种子原方法的 9,961 对。
+
+#### 跨系统检查
+
+Lorenz 统计初值批次 20261215、20261216、20261217，各 20,000 帧，分别计算再加总。每行共用一套权重和相同切换位置，生成距离没有按批次重复计数。箭头表示原方法到仅拟合微分。
+
+| Lorenz | 留出内部违规对 | 训练与留出违规对 | 邻域失败帧 | 切换双侧通过 | Soft 生成距离 |
+|---|---:|---:|---:|---:|---:|
+| K8 | 179 → 117 | 75 → 58 | 20 → 20 | 3,471 → 3,471 / 3,477 | 0.1536 → 0.1526 |
+| K22 | 208 → 206 | 90 → 92 | 60 → 60 | 5,641 → 5,639 / 5,686 | 0.1285 → 0.1419 |
+| K23 | 395 → 387 | 147 → 150 | 73 → 69 | 5,461 → 5,464 / 5,516 | 0.1376 → 0.1546 |
+| K30 | 1,453 → 1,373 | 454 → 447 | 123 → 123 | 6,671 → 6,671 / 6,711 | 0.1148 → 0.1478 |
+
+在垂足模型上追加末层拟合时，K30 起点有一位专家未通过训练验收，故未使用。对[五种解析流形](results/derivative_transfer.csv)的 matched12/refine0 模型做同样的微分拟合，128 网格上的 Hard 重建误差全部升高。96 网格上两种域的分片线性检查仍全部通过，切换最大解码差却在五组中都增大。此处没有对新权重做连续域证明。仅拟合微分适合作为 KS 的候选改进，目前没有跨系统采用的依据。
+
+### 训练观测的端点能否补充覆盖
+
+将九组训练点分别打乱，取最多 32 个主成分，在对称 5 近邻图上计算最小生成树。用相对奇异值和 0.02、0.03、0.05、0.10、0.15 五种正则强度做白化。要求五棵树都是同一条无分叉链。再用未白化的主成分检查最大转角小于 90 度，端点间距大于最大边长的两倍且超过直径的 5%。[九组筛查](results/path_screen.csv)中仅 LO 通过。有限采样中的一条链不足以证明真实流形存在边界。
+
+分别从链的两端遮去 25% 和 40% 的弧长。仅在剩余点上拟合八维 PCA，在靠近遮挡端的一半弧长上按约 $0.04R$ 重采样，学习一步仿射增量。两种遮挡下，预测与遮挡点之间的双向最近邻最大误差均不超过剩余点半径的 5% 才允许扩充。排序、总弧长和遮挡跨度使用完整训练集，这是训练内自检。方向由两个端点的观测值字典序决定，不读取时间顺序。[端点自检](results/path_extension.csv)中，一端两次最大误差为 0.0208 和 0.0240，另一端为 0.0913 和 0.1545。只向通过的一端外推完整训练弧长的约三分之二，新增 1,812 点。
+
+[LO 配对实验](results/path_fit.csv)固定 Phase 1 起点、K2D1、6,000 步图引导训练和 3,000 步微调。种子 1、2、3 分别配对，PCA 使用独立随机状态。扩充同时改变训练图、样本比例和训练尺度。评测始终用原始划分和相同归一化尺度，每段等距取 1,000 帧重建，全部帧检查切换，测试时生成 192 个样本。表内误差取三组均值，切换按三组合计。
+
+| LO | 训练点 | 训练 Hard | 验证 Hard | 测试 Hard | 测试 Soft | Soft 生成距离 | 各次最大切换差的均值 | 双侧通过 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 对照 | 4,096 | 0.08873 | 0.12623 | 0.16249 | 0.16248 | 0.4491 | 0.02002 | 0/35 |
+| 单端扩充 | 5,908 | 0.10022 | 0.08336 | 0.11935 | 0.11934 | 0.3899 | 0.01003 | 0/35 |
+
+扩充后三个种子的测试误差都下降，训练误差升高。两位专家可以在切换处给出相近的错误答案。两端的两位专家都在 0.05 以内这一条件，三组仍然没有通过。另用种子 1 将建图特征换成链上弧长并开启 0.2 权重的坐标对齐，未扩充与扩充的测试 Hard 分别为 0.30082 和 0.24903。这项对照同时改变了图和损失。
+
 ## 运行设置
 
 每项实验用独立的标签保存到本目录的 out 下。PyTorch 模型文件、数据和逐批日志均留在运行目录。
@@ -1162,6 +1251,69 @@ for name in lo cylinder; do
 done
 python chord_report.py
 python plot_chords.py
+```
+
+### 坐标校正与端点扩充
+
+在本目录沿用前两节的 grow、combinedG、footH 及结果表。解析流形读取 matched12/refine0，LO 读取 pde_transfer/matched 的模型配置。
+
+```bash
+set -e
+source=../..
+for i in ks 3 0 1 2; do
+  name=lorenz
+  extra=(--seeds 20261217)
+  if [ "$i" = ks ]; then name=ks; extra=(--bursts); fi
+  start="fitF/$i/grow"
+  mods=()
+  for m in stationary tube foot_tube; do
+    python guard.py "$name" "fitI/$i/$m" "$start" "$m" --source "$source"
+    python project_last.py "$name" "${m}I/$i" "fitI/$i/$m" --source "$source"
+    mods+=("${m}I/$i/clean")
+  done
+  python chord_check.py "$name" "auditI/$i" "$start" "${mods[@]}" --source "$source" --sample
+  tags=("combinedG/$i/clean" "footH/$i/clean" "${mods[@]}")
+  python chord_check.py "$name" "newI/$i" "$start" "${tags[@]}" --source "$source" "${extra[@]}"
+  python stationarity_check.py "$name" "diagI/$i" "$start" "${tags[@]}" --source "$source"
+done
+
+for i in ks 3 0 1 2 s2 s3 s4 s5; do
+  name=lorenz
+  start="fitF/$i/grow"
+  case "$i" in ks|s*) name=ks; start=fitF/ks/grow ;; esac
+  for group in enc safe after; do
+    init="combinedG/$i/clean"
+    extra=()
+    case "$group" in
+      enc) dest="encodeI/$i" ;;
+      safe) dest="preserveI/$i"; extra=(--preserve) ;;
+      after)
+        if [ "$i" = 2 ]; then continue; fi
+        dest="afterI/$i"; init="footH/$i/clean" ;;
+    esac
+    python encoder_fit.py "$name" "$dest" "$init" --source "$source" "${extra[@]}"
+    mods=("$dest/value" "$dest/derivative" "$dest/joint")
+    if [ "$group" = after ]; then mods=("$dest/derivative"); fi
+    python chord_check.py "$name" "${group}TestI/$i" "$start" "${mods[@]}" --source "$source" --seeds 20261215 20261216 20261217 --sample
+    if [ "$name" = ks ]; then
+      python chord_check.py ks "${group}BurstI/$i" "$start" "${mods[@]}" --source "$source" --bursts
+    fi
+  done
+done
+for name in circle sphere torus mobius klein; do
+  python derivative_transfer.py "$name" transferI
+done
+python path_check.py pathI lo circle cylinder sphere torus mobius klein ks lorenz --source "$source"
+for mode in matched path both; do
+  python path_fit.py lo "chainI/$mode" "$mode" --source "$source"
+done
+for mode in control expand; do
+  for s in 1 2 3; do
+    python path_fit.py lo "pairI/$mode$s" "$mode" --seed "$s" --source "$source"
+  done
+done
+python inverse_report.py
+python plot_inverse.py
 ```
 
 ### 特征混合辅助项对照
