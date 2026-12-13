@@ -20,7 +20,7 @@ def field_models(name,cfg):
     tracks,scale,models = fields(name,cfg)
     seq = tracks.flatten(0,1)
     test = even(seq,1000)
-    truth = even(seq if name=='fhn_stable' else test,SAMPLES)
+    truth = even(seq if name=='fhn' else test,SAMPLES)
     root = OUT/'pde_transfer'
     for label,tag in [('uniform','chart_cal'),('aligned','aligned_cal')]:
         state = checkpoint(root/label/f'{name}_refined.pth')

@@ -1,9 +1,8 @@
-"""Integrate a closed FHN cycle using the original spatial equations and grid."""
+"""Periodic FHN: freely evolving four-core spiral pattern on the periodic square."""
 
 import subprocess
 
 import numpy as np
-from scipy.integrate import solve_ivp
 from scipy.optimize import minimize_scalar
 
 
@@ -12,26 +11,50 @@ FRAME_DT = 0.1
 SOLVER_DT = 0.05
 
 
-def traveling_wave_initial_state():
-    # Initialize one full phase turn along the periodic row direction. The PDE
-    # then evolves freely from this field, including the deterministic perturbations.
-    def reaction(_, state):
-        u, v = state
-        return u - u**3 - v, 0.5 * (u - v)
+def initial_state(seed=1):
+    # 两个变量沿正交方向初始化，加入非对称扰动。积分中不再施加任何约束。
+    s = np.cos(2 * np.pi * (np.arange(128) + .5) / 128)
+    state = np.stack(np.broadcast_arrays(s[:, None], s[None, :]))
+    return state + .01 * np.random.default_rng(seed).standard_normal(FRAME_SHAPE)
 
-    def ascending_crossing(_, state):
-        return state[0]
 
-    ascending_crossing.direction = 1
-    oscillator = solve_ivp(
-        reaction, (0.0, 480.0), (0.2, 0.0), method="DOP853",
-        rtol=1e-12, atol=1e-13, events=ascending_crossing, dense_output=True,
-    )
-    start, end = oscillator.t_events[0][-2:]
-    row, col = np.indices(FRAME_SHAPE[1:])
-    phase = (row / 128 + 0.04 * np.sin(2 * np.pi * col / 128)) % 1.0
-    field = oscillator.sol((start + phase * (end - start)).ravel()).reshape(FRAME_SHAPE)
-    return field + 0.01 * np.random.default_rng(1).standard_normal(FRAME_SHAPE)
+def pattern_metrics(frames):
+    """Check two-dimensional gradients and whether rigid translation explains the dynamics."""
+    x = np.asarray(frames, dtype=np.float64)
+    dx = 128 / 127
+    k = 2j * np.pi * np.fft.fftfreq(128, d=dx)
+    spectrum = np.fft.fft2(x)
+    grad = np.stack([np.fft.ifft2(spectrum * w).real for w in (k[:, None], k)], axis=-1)
+    grad = grad.reshape(len(x), -1, 2)
+    # 一个方向的平面波（含斜行波）在次方向几乎没有梯度能量。
+    gram = grad.transpose(0, 2, 1) @ grad
+    eig = np.linalg.eigvalsh(gram.sum(0))
+    weak = eig[0] / max(eig.sum(), 1e-20)
+
+    # 用原始五点差分求 PDE 右端。每帧拟合两个通道共用的最佳平移速度。
+    lap = sum(np.roll(x, shift, axis=axis) - x for shift in (-1, 1) for axis in (-2, -1)) / dx**2
+    u, v = x[:, 0], x[:, 1]
+    rate = (lap + np.stack([u - u**3 - v, .5 * (u - v)], axis=1)).reshape(len(x), -1, 1)
+    velocity = np.linalg.pinv(gram) @ (grad.transpose(0, 2, 1) @ rate)
+    residual = np.linalg.norm(rate - grad @ velocity) / max(np.linalg.norm(rate), 1e-20)
+    # 沿每个网格单元的四条边累加相位增量，分别计数正、负绕数。
+    z = u + 1j * v
+    a, b = [np.angle(np.roll(z, -1, axis=i) * z.conj()) for i in (1, 2)]
+    turn = a + np.roll(b, -1, axis=1) - np.roll(a, -1, axis=2) - b
+    cores = np.stack([(sign * turn > np.pi).sum((1, 2)) for sign in (1, -1)], axis=1)
+    return float(weak), float(residual), cores
+
+
+def verify_pattern(states, period):
+    span = int(np.ceil(period / FRAME_DT))
+    offsets = np.arange(12) * span // 12
+    starts = np.array([0, (len(states)-span)//2, len(states)-span])
+    fields = states[(starts[:, None]+offsets).ravel()]
+    weak, residual, cores = pattern_metrics(fields)
+    if not (weak > .1 and residual > .5 and np.all(cores == 2)):
+        raise ValueError(f'Expected four non-translating spiral cores: {weak}, {residual}, {cores}')
+    print(f'Weak gradient share={weak:.6f}, translation fit residual={residual:.6f}, '
+          f'core counts=2+2 in {len(fields)} frames')
 
 
 def integrate(binary, initial, prefix, burn, count, step):
@@ -96,7 +119,7 @@ def verify_cycle(states):
 
 def simulate(binary, work, count):
     initial = work / "initial.bin"
-    traveling_wave_initial_state().tofile(initial)
+    initial_state().tofile(initial)
     # Keep full precision for the independent half-step integration.
     _, converged = integrate(binary, initial, work / "warmup", 4200., 1, SOLVER_DT)
     states, _ = integrate(binary, converged, work / "production", 0, count, SOLVER_DT)
@@ -106,9 +129,6 @@ def simulate(binary, work, count):
     error = float(relative_error(states[:check_count].astype(np.float64), refined, scale).max())
     if error > .0002:
         raise ValueError(f"Step-halving max relative RMS {error} exceeds tolerance")
-    phase_fields = states[:round(period / FRAME_DT):4].astype(np.float64)
-    spatial = np.sqrt(np.mean(np.var(phase_fields, axis=(2, 3)), axis=0))
-    if spatial.min() < .1:
-        raise ValueError(f"Traveling wave became spatially homogeneous: {spatial}")
-    print(f"FHN period={period:.6g}  step-halving max relative RMS={error:.6g}")
+    verify_pattern(states, period)
+    print(f"FHN period={period:.8f}, step-halving max relative RMS={error:.6g}")
     return states
