@@ -1,0 +1,30 @@
+key,group,name
+ausgrid,delay,Ausgrid
+camel_flow,delay,CAMELSH (Flow)
+electricity,delay,Electricity
+exchange,delay,Exchange
+large,delay,LargeST
+london,delay,London
+metrla,delay,METR-LA
+pedestrian,delay,Pedestrian
+pems03,delay,PEMS03
+pems07,delay,PEMS07
+pemsbay,delay,PEMS-BAY
+sdwpf_power,delay,SDWPF (Power)
+solar,delay,Solar-Energy
+traffic,delay,Traffic
+windfarms,delay,Wind Farms
+appliances,single,Appliances
+etth1,single,ETTh1
+etth2,single,ETTh2
+ettm1,single,ETTm1
+ettm2,single,ETTm2
+household,single,Household
+ili,single,ILI
+ptbxl,single,PTB-XL
+weather,single,Weather
+beijing,cnn,Beijing
+camel,cnn,CAMELSH (12 variables)
+pems04,cnn,PEMS04
+pems08,cnn,PEMS08
+sdwpf,cnn,SDWPF (10 variables)

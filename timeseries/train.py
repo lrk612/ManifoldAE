@@ -1,5 +1,7 @@
 """固定每轮更新次数，两阶段分别训练全局去噪器和低维专家。"""
 
+import math
+
 import torch
 
 
@@ -7,7 +9,7 @@ PHASE1_EPOCHS, PHASE2_EPOCHS = 2000, 1000
 STEPS, BATCH = 72, 256
 
 
-def losses(model, x, ts):
+def losses(model, x, ts, amount=None):
     u = torch.rand(len(x), 1, device=x.device)
     t = (u if ts is None else ts + (1-ts)*u).clamp(.01, .99)
     eps = torch.randn_like(x)
@@ -25,10 +27,19 @@ def losses(model, x, ts):
     error = (v - (x-eps)[:, None, :]).square().mean(-1)
     main = (gate * error).sum(-1).mean()
     balance, sharp = model.moe.compute_gate_loss(gate)
-    return main + .01*balance + .01*sharp, torch.stack((main, balance, sharp)).detach()
+    total = main
+    if amount is not None:
+        # 前期提高整批路由的熵。只通过门控反传，主损失仅提供量级。
+        norm = math.log(gate.shape[1])
+        penalty = amount * main.detach() * ((balance + norm) / norm)
+        total = penalty + main
+    loss = total + .01*balance + .01*sharp
+    return loss, torch.stack((main, balance, sharp)).detach()
 
 
-def fit(ds, model, epochs, seed, ts=None):
+def fit(ds, model, epochs, seed, ts=None, *, gate_warmup=0):
+    if gate_warmup and (ts is None or model.moe.n_experts < 2 or not 0 < gate_warmup <= epochs):
+        raise ValueError('Gate warmup requires Phase 2, multiple experts and a valid epoch count.')
     model.train()
     if ts is not None:
         model.autoencoder.requires_grad_(False).eval()
@@ -39,9 +50,12 @@ def fit(ds, model, epochs, seed, ts=None):
     history = []
     static = torch.empty(BATCH, ds.width, device=ds.device)
 
+    # CUDA Graph 重放需要在原位更新标量。默认关闭，原版计算路径不变。
+    amount = static.new_zeros(()) if gate_warmup else None
+
     def step():
         opt.zero_grad(set_to_none=True)
-        loss, parts = losses(model, static, ts)
+        loss, parts = losses(model, static, ts, amount)
         loss.backward()
         opt.step()
         return parts
@@ -53,6 +67,8 @@ def fit(ds, model, epochs, seed, ts=None):
         stream.wait_stream(torch.cuda.current_stream(ds.device))
     with torch.cuda.stream(stream):
         for epoch in range(epochs):
+            if amount is not None:
+                amount.fill_(max(0., 1 - epoch / gate_warmup))
             acc = torch.zeros(1 if ts is None else 3, device=ds.device)
             if cuda and epoch == 1:
                 with torch.cuda.graph(graph, stream=stream):

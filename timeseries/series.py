@@ -18,16 +18,25 @@ def boundaries(n):
 class Series:
     """常规数据只保存原始帧和合法终点，按批次展开窗口。"""
 
-    def __init__(self, name, device, root=ROOT):
+    def __init__(self, name, device, root=ROOT, *, window=None):
         self.name, self.device = name, torch.device(device)
-        self.M = 1 if GROUP[name] == 'single' else 24
+        self.M = window if window is not None else (1 if GROUP[name] == 'single' else 24)
         with np.load(Path(root) / f'{name}.npz') as f:
-            x, self.ids = f['x'], f['nodes']
+            x = f['x']
+            self.ids = f['nodes'] if 'nodes' in f else np.arange(x.shape[1])
+            if window is not None:
+                x = x.astype(np.float32, copy=False)
+                if 'ticks' in f and np.any(np.diff(f['ticks']) != 1):
+                    raise ValueError('Preserve missing ticks as NaN frames before building windows.')
         self.T, self.N, self.C = x.shape
         self.width = self.M * self.C
         cuts = boundaries(self.T)
         valid = np.isfinite(x).all(-1)
         train = np.where(valid[:cuts[1], :, None], x[:cuts[1]], np.nan)
+        if window is not None:
+            unused = valid[:cuts[1]].sum(0) < self.M
+            valid[:, unused] = False
+            train[:, unused] = 0.
         mean = np.nanmean(train, axis=0, dtype=np.float64)
         std = np.nanstd(train, axis=0, dtype=np.float64)
         std[std < 1e-10] = 1.
