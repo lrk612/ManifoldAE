@@ -34,6 +34,9 @@ with patch.object(sys, 'path', [str(ATLAS), *sys.path]):
     from fixed_switches import compare as compare_switches
     from metric_floor import bound as scalar_bound
     from graph_limit import limits as graph_limits
+    from joint import closed_graph, targets as joint_targets
+    from joint_eval import evaluate as evaluate_joint
+    from cycle_gate import CleanGate
     from local_split import search
     from report import label_mixtures
     from soft_transfer import inspect as inspect_soft
@@ -271,6 +274,60 @@ class ModelTests(unittest.TestCase):
         result = scalar_bound(np.abs(x[:,None]-x))
         self.assertEqual(result['distinct'],4)
         self.assertAlmostEqual(result['lower'],.2)
+
+    def test_training_graph_includes_reverse_edges_and_self(self):
+        x = torch.tensor([[0.],[1.],[4.]])
+        self.assertEqual(closed_graph(x,0).tolist(),[[0],[1],[2]])
+        nodes = closed_graph(x,1)
+        self.assertEqual([set(r.tolist()) for r in nodes],[{0,1},{0,1,2},{1,2}])
+        prior = torch.tensor([[1.,0.]]).expand(3,-1)
+        errors = torch.tensor([[.01,.20],[.02,.02],[.30,.02]])
+        q,j,bad = joint_targets(errors,prior,nodes)
+        # No common expert at node 1. Only expert 1 has worst error below .30.
+        self.assertEqual(q.tolist(),[[1.,0.],[0.,1.],[0.,1.]])
+        self.assertEqual(j[1].tolist(),[2,0])
+        self.assertEqual(bad.tolist(),[False,True,True])
+        q,_,_ = joint_targets(errors,prior,closed_graph(x,0))
+        torch.testing.assert_close(q[1],prior[1].softmax(0))
+
+    def test_reencoded_gate_matches_independent_predictions(self):
+        torch.manual_seed(7)
+        net = MoE_BottleneckNet(5,intrinsic_dim=2,n_experts=3).double()
+        h = torch.randn(7,64,dtype=torch.double)
+        radius = h.new_tensor(5.)
+        prior = net.moe.gate(h)
+        t = h.new_full((len(h),1),.99)
+        costs = []
+        for branch in net.moe.experts:
+            y = net.autoencoder.decode(branch(h)[0])
+            delta = net.autoencoder.encode(t*y,t)-h
+            costs.append(delta.square().sum(1)/(radius*.0125)**2)
+        penalty = torch.stack(costs,1)
+        for mode,bias in [('bounded',(prior.softmax(1)+.05/3).log()),('prior',prior),('nearest',0.)]:
+            gate = CleanGate(net,radius,mode)
+            torch.testing.assert_close(gate(h),bias-penalty)
+        scores = CleanGate(net,radius,'bounded')(h)
+        for m in (0.,.5):
+            active = scores>=scores.amax(1,keepdim=True)-m
+            excess = penalty-penalty.amin(1,keepdim=True)
+            self.assertLessEqual(float(excess[active].detach().max()),np.log(1+3/.05)+m)
+        torch.testing.assert_close(net.moe.gate(h),prior)
+
+    def test_joint_counts_use_each_models_own_outputs(self):
+        from copy import deepcopy
+        x = torch.zeros(2,5,4)
+        x[:,:,0] = torch.linspace(0.,.02,5)
+        net = MoE_BottleneckNet(4,intrinsic_dim=1,n_experts=2)
+        with torch.no_grad():
+            net.autoencoder.decoder[-1].weight.zero_()
+            net.autoencoder.decoder[-1].bias.zero_()
+            moved = deepcopy(net)
+            moved.autoencoder.decoder[-1].bias.fill_(.2)
+        a,b = evaluate_joint('example',dict(old=net,new=moved),x,1.,x.flatten(0,1),1)
+        self.assertEqual((a['edges'],a['owner_bad'],a['damaged']),(8,0,0))
+        self.assertEqual((b['edges'],b['owner_bad'],b['damaged']),(8,10,10))
+        self.assertEqual(b['actual_bad'],b['neighborhood_bad'])
+        self.assertAlmostEqual(b['hard'],b['soft'],places=6)
 
     def test_graph_floor_matches_exhaustive_assignments(self):
         from itertools import product
