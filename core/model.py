@@ -85,6 +85,17 @@ class ExpertAE(nn.Module):
         return out, z
 
 
+def decode_soft(decode, features, gate):
+    """和逐专家训练一致，先经过非线性全局解码器，再在观测空间混合。"""
+    flat = features.flatten(0, 1)
+    # 多节点长序列一次可包含二十多万份专家特征，分块限制解码峰值显存。
+    if len(flat) > 32768:
+        predictions = torch.cat([decode(block) for block in flat.split(32768)])
+    else:
+        predictions = decode(flat)
+    return (gate[..., None] * predictions.reshape(*gate.shape, -1)).sum(dim=1)
+
+
 class MoE_AE(nn.Module):
     def __init__(self, bottleneck_dim=64, intrinsic_dim=2, n_experts=4):
         super().__init__()
@@ -107,12 +118,15 @@ class MoE_AE(nn.Module):
         outputs = torch.stack([expert(h)[0] for expert in self.experts], dim=1)
         return outputs, self.gate(h).softmax(dim=-1)
 
-    def forward(self, x, hard=False):
+    def forward(self, x, hard=False, decode=None):
         outputs, weights = self.expert_outputs(x)
+        if not hard and decode is not None:
+            return decode_soft(decode, outputs, weights), weights.unsqueeze(-1)
         if hard:
             weights = nn.functional.one_hot(weights.argmax(-1), self.n_experts).to(outputs.dtype)
         weights = weights.unsqueeze(-1)
-        return (weights * outputs).sum(dim=1), weights
+        selected = (weights * outputs).sum(dim=1)
+        return (decode(selected) if decode is not None else selected), weights
 
 
 class MoE_BottleneckNet(nn.Module):
@@ -123,5 +137,4 @@ class MoE_BottleneckNet(nn.Module):
 
     def forward(self, x, t, hard=False):
         h = self.autoencoder.encode(x, t)
-        reconstructed, weights = self.moe(h, hard=hard)
-        return self.autoencoder.decode(reconstructed), weights
+        return self.moe(h, hard=hard, decode=self.autoencoder.decode)

@@ -89,6 +89,25 @@ class ManifoldDataset:
         shuffled = low[self.rng.permutation(len(low))]
         return torch.from_numpy(self.project_up(shuffled)), torch.from_numpy(shuffled), torch.from_numpy(low)
 
+    def reconstruction_points(self):
+        """解析轨迹取半步插值，Klein 另取一组初值。沿用训练集的观测映射。"""
+        if self.system == 'klein':
+            tracks, _ = self.get_trajectories(seed=2 if self.seed != 2 else 1)
+            return torch.cat(tracks)[:self.n_steps]
+        if self.system in ('torus', 'mobius'):
+            dense = ManifoldDataset(self.system, theta_0=self.theta_0, n_steps=2 * self.n_steps,
+                                    high_dim=self.high_dim, seed=self.seed, noise=0.)
+            low = dense.generate_manifold_data()[1::2]
+        else:
+            # Circle 和 Sphere 的角速度与步数无关，直接在半整数时刻求值。
+            u = np.arange(self.n_steps) + .5
+            theta = self.theta_0 + u * (2 * np.pi / 100 * np.sqrt(3))
+            low = np.stack((np.cos(theta), np.sin(theta)), axis=1)
+            if self.system == 'sphere':
+                z = -1 + 2 * u / self.n_steps
+                low = np.column_stack((low * np.sqrt(1 - z*z)[:, None], z))
+        return torch.from_numpy(self.project_up(low.astype(np.float32)))
+
 
 def generate_circle_data(self):
     theta = self.theta_0 + np.arange(self.n_steps + 1) * (2 * np.pi / 100 * np.sqrt(3))

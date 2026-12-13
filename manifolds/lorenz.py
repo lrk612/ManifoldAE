@@ -5,32 +5,37 @@ import torch
 from scipy.spatial import cKDTree
 
 
-def generate_training_data():
-    """每条轨迹独立积分；用相同的正交观测映射保留状态信息。"""
+def _integrate(initial_states):
     from scipy.integrate import solve_ivp
 
     def rhs(_, state):
         x, y, z = state
         return 10 * (y - x), x * (28 - z) - y, x * y - (8 / 3) * z
 
-    rng = np.random.default_rng(20261207)
     dt = .01
     times = 20. + dt * np.arange(2000)
     trajectories = []
-    initial_states = rng.uniform([-16, -16, 12], [16, 16, 40], size=(26, 3))
-    for initial in initial_states[:16]:
+    for initial in initial_states:
         run = solve_ivp(rhs, (0., times[-1]), initial, t_eval=times, method='DOP853',
                         rtol=1e-10, atol=1e-12)
         if not run.success or run.y.shape != (3, len(times)):
             raise RuntimeError(run.message)
         trajectories.append(run.y.T)
-    train = np.stack(trajectories)
+    return np.stack(trajectories)
+
+
+def generate_training_data():
+    """前 16 条用于训练，后 10 条只在重建评测时积分。"""
+    rng = np.random.default_rng(20261207)
+    initial_states = rng.uniform([-16, -16, 12], [16, 16, 40], size=(26, 3))
+    train = _integrate(initial_states[:16])
     mean = train.mean(axis=(0, 1))
     scale = train.std(axis=(0, 1))
     projection, _ = np.linalg.qr(rng.normal(size=(64, 3)))
     states = torch.as_tensor((train - mean) / scale, dtype=torch.float32)
     projection = torch.as_tensor(projection, dtype=torch.float32)
-    return {"train": states @ projection.T, "train_xyz": states, "projection": projection}
+    return {"train": states @ projection.T, "train_xyz": states, "projection": projection,
+            "test_initial": initial_states[16:], "mean": mean, "scale": scale}
 
 
 class LorenzDataset:
@@ -41,6 +46,8 @@ class LorenzDataset:
         data = generate_training_data()
         self.projection_matrix = data['projection'].numpy()
         self.trajectories = data['train_xyz'].numpy()
+        self.test_initial = data['test_initial']
+        self.mean, self.scale = data['mean'], data['scale']
         points = data['train'].reshape(-1, self.high_dim)
         states = self.trajectories.reshape(-1, 3)
         # 两个训练阶段和分化时刻估计共用 5,000 个观测。
@@ -49,6 +56,11 @@ class LorenzDataset:
 
     def get_full_data(self):
         return self.high, self.low, self.low
+
+    def reconstruction_points(self):
+        test = _integrate(self.test_initial)[:, ::4]
+        low = ((test - self.mean) / self.scale).reshape(-1, 3).astype(np.float32)
+        return torch.from_numpy(self.project_up(low))
 
     def project_up(self, points):
         return points @ self.projection_matrix.T

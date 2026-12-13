@@ -74,6 +74,21 @@ def plot_spectra(folder, base, high):
         plt.close(fig)
 
 
+@torch.no_grad()
+def reconstruction_scores(dataset, train, base, model):
+    """在独立测试点上以 t=0.99 重建，按训练集逐维中心化后的整体 RMS 归一化。"""
+    from pde.evaluate import reconstruct
+
+    test = dataset.reconstruction_points().to(next(base.parameters()).device)
+    train = train.double()
+    scale = (train - train.mean(0)).square().mean().sqrt().item()
+    scores = {}
+    for label, net, hard in (("Phase1", base, None), ("Soft", model, False), ("Top1", model, True)):
+        recovered = reconstruct(net, test, hard)
+        scores[label] = (recovered.double() - test.double()).square().mean().sqrt().item() / scale
+    return scores
+
+
 def evaluate(folder, dataset, high, low, base, model, noise, ts, tc):
     """Use identical starting noise and the same Phase 2 weights for soft and Top1."""
     plot_spectra(folder, base, high)
@@ -100,3 +115,5 @@ def evaluate(folder, dataset, high, low, base, model, noise, ts, tc):
         print(f"W1\t{dataset.system}\t{label}\t{score:.8g}", flush=True)
         plot_trajectories(output, low, frames, dataset, t_speciation=ts, t_collapse=tc)
         del frames
+    for label, score in reconstruction_scores(dataset, high, base, model).items():
+        print(f"NRMSE\t{dataset.system}\t{label}\t{score:.8g}", flush=True)

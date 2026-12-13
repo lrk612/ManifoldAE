@@ -69,5 +69,4 @@ class SpatialMoEBottleneckNet(nn.Module):
 
     def forward(self, x, t, hard=False):
         h = self.autoencoder.encode(x, t)
-        h_reconstructed, gate_weights = self.moe(h, hard=hard)
-        return self.autoencoder.decode(h_reconstructed), gate_weights
+        return self.moe(h, hard=hard, decode=self.autoencoder.decode)
