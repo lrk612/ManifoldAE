@@ -36,7 +36,7 @@ def neighborhood(x,d,k=40):
     return (k if shared>=d+1 else 3*k),len(small),len(large),shared
 
 
-def run(name,seed,device,root,edge_aware=False,multiscale=False):
+def run(name,seed,device,root,edge_aware=False,multiscale=False,attempt=0):
     d = SYSTEMS[name][0]
     folder = root/name/'x64_z64'/f'seed{seed}'
     ds,x,truth,ts,_ = prepare(name,seed)
@@ -52,15 +52,22 @@ def run(name,seed,device,root,edge_aware=False,multiscale=False):
         print('NEIGHBORS',name,nn,small,large,shared,flush=True)
     family = 'scale' if multiscale else 'edge' if edge_aware else 'seed'
     tag = 'general/'+family+str(seed)
+    fit_seed = seed+1000*attempt
+    if attempt:
+        tag = f'general/retry{seed}_{attempt}'
     dest = OUT/tag/f'{name}.csv'
     if dest.exists():
         raise FileExistsError(dest)
-    common = ['--device',device,'--seed',str(seed)]
+    common = ['--device',device,'--seed',str(fit_seed)]
     a,b,c = [tag+'/'+item for item in ['charts','refined','calibrated']]
     mode = ['--auto','--edge-aware'] if edge_aware else ['--auto']
     learn.train(name,learn.arguments([a,name,*mode,'--nn',str(nn),*common]),data_seed=seed,log_root=root)
     refine.refine(name,refine.arguments([b,a,name,'--uniform','--noise','.0001',*common]),
                   data_seed=seed,log_root=root)
+    if attempt:
+        from admission import examine
+        if not examine(name,b,attempt):
+            return False
     if not (OUT/c/f'{name}.pth').is_file():
         noise.run(name,noise.arguments([c,b,name,'--local-time',*common]),data_seed=seed)
     atlas = load(name,c,'cpu')
@@ -73,6 +80,7 @@ def run(name,seed,device,root,edge_aware=False,multiscale=False):
         net = net.eval().to(device)
         result = dict(name=name,seed=seed,model=label,K=net.moe.n_experts,d=d,
                       edge_aware=int(edge_aware),multiscale=int(multiscale),nn=nn,
+                      fit_seed=fit_seed if label=='atlas' else seed,
                       boundary_small=small,boundary_large=large,persistent=shared,
                       ts=getattr(net,'switch_time',ts),sampling_seed=EVAL_SEED+seed)
         for mode in ('soft','hard'):
@@ -97,6 +105,7 @@ def run(name,seed,device,root,edge_aware=False,multiscale=False):
         writer = csv.DictWriter(f,fieldnames=rows[0].keys())
         writer.writeheader()
         writer.writerows(rows)
+    return True
 
 
 if __name__=='__main__':
@@ -105,8 +114,21 @@ if __name__=='__main__':
     p.add_argument('--seed',type=int,required=True)
     p.add_argument('--edge-aware',action='store_true')
     p.add_argument('--multiscale',action='store_true')
+    p.add_argument('--retry-from',help='Audit this refined tag, retry only if training checks fail.')
     p.add_argument('--device',default='cuda')
     p.add_argument('--root',type=Path,default=OUT/'general/log')
     cfg=p.parse_args()
     torch.set_num_threads(1)
-    run(cfg.name,cfg.seed,cfg.device,cfg.root,cfg.edge_aware,cfg.multiscale)
+    if cfg.retry_from:
+        from admission import examine
+        net = load(cfg.name,cfg.retry_from)
+        if net.data_seed!=cfg.seed:
+            raise ValueError('Mismatched data seed for the candidate.')
+        if not examine(cfg.name,cfg.retry_from):
+            for trial in range(1,4):
+                if run(cfg.name,cfg.seed,cfg.device,cfg.root,True,True,trial):
+                    break
+            else:
+                raise RuntimeError('No admissible model after three restarts.')
+    else:
+        run(cfg.name,cfg.seed,cfg.device,cfg.root,cfg.edge_aware,cfg.multiscale)

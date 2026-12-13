@@ -18,12 +18,122 @@ with patch.object(sys, 'path', [str(ATLAS), *sys.path]):
     import strip_edge
     from coverage_probe import counts, invert
     import holdout
+    import certify
+    import inverse
+    import sphere_bound
+    import pair_bound
+    from tangent_fit import frames
+    from analytic import SmoothPlus
+    from admission import audit
+    from bridges import midpoints
+    from partition import weights, FeatureMix, Partition
+    from sparse import power
+    from agreement import fit as fit_agreement
+    from risk_fit import fit as fit_risk
+    from local_split import search
+    from report import label_mixtures
+    from soft_transfer import inspect as inspect_soft
+    from pde.evaluate import sample
     from pair_bound import lift, regular
     from edge_cover import split_count
     from scipy.sparse import csr_matrix
 
 
 class ContinuousChecks(unittest.TestCase):
+    def test_power_support_and_slope(self):
+        x = torch.tensor([[0.,-.125,-.23,-.5],[0.,0.,0.,-.6],[100.,.1,0.,.2]],
+                         dtype=torch.double,requires_grad=True)
+        w = power(x)
+        torch.testing.assert_close(w.sum(1),torch.ones(3,dtype=x.dtype))
+        self.assertTrue((w[x.amax(1,keepdim=True)-x>=.5]==0).all())
+        self.assertTrue(torch.autograd.gradcheck(power,(x,)))
+        jac = torch.func.vmap(torch.func.jacfwd(power))(x)
+        torch.testing.assert_close(jac,jac.mT)
+        self.assertLessEqual(float(torch.linalg.svdvals(jac).max()),2.2)
+        self.assertEqual(float(power(x[:1,:1]).detach()),1.)
+
+    def test_partition_of_unity(self):
+        logits = torch.tensor([[0.,0.,-.5],[-.2,0.,-.1],[20.,-10.,0.]],
+                              dtype=torch.double,requires_grad=True)
+        w = weights(logits)
+        torch.testing.assert_close(w.sum(1),torch.ones(3,dtype=w.dtype))
+        self.assertTrue((w>=0).all())
+        self.assertTrue((w[logits.amax(1,keepdim=True)-logits>=.5]==0).all())
+        torch.testing.assert_close(w,weights(logits+100))
+        jac = torch.autograd.grad(w[0,2],logits)[0]
+        torch.testing.assert_close(jac,torch.zeros_like(logits))
+
+    def test_quadratic_midpoints(self):
+        t = torch.linspace(-.25,.25,9,dtype=torch.double)
+        x = torch.stack((t,t*t),1)
+        ids = torch.arange(len(x)).expand(len(x),-1)
+        middle = midpoints(x,ids,d=1)
+        torch.testing.assert_close(middle[4],torch.stack((t*.5,t*t*.25),1))
+
+    def test_no_linear_softplus_cutoff(self):
+        for beta in [6.,18.]:
+            act = SmoothPlus(beta)
+            a = torch.tensor(20./beta,dtype=torch.double)
+            b = act(a)
+            self.assertGreater(float(b),float(a))
+            self.assertGreater(float(act(b)),float(b))
+
+    def test_reject_fold_even_with_small_mean_error(self):
+        class Fold(torch.nn.Module):
+            def forward(self,h):
+                return h.abs(),h.abs()
+        net = MoE_BottleneckNet(1,intrinsic_dim=1,n_experts=1).double()
+        net.autoencoder.encode = lambda x,t:x/t
+        net.autoencoder.decode = lambda y:y
+        net.moe.experts = torch.nn.ModuleList([Fold()])
+        net.moe.gate = torch.nn.Identity()
+        x = torch.tensor([[-.001],[.001],[.2],[1.]],dtype=torch.double)
+        record, = audit(net,x,1)
+        self.assertLess(record['max_error'],.05)
+        self.assertGreaterEqual(record['max_secant'],1.)
+        self.assertFalse(record['accepted'])
+
+    def test_sphere_cube_seam(self):
+        def linear(m):
+            w = np.c_[np.eye(3), -np.eye(3)]
+            return [(w, np.zeros(6), torch.nn.Softplus(beta=1.)),
+                    (w.T @ m, np.zeros(m.shape[1]))]
+
+        gate = linear(np.c_[np.eye(3), -np.eye(3)])
+        charts = [linear(np.delete(np.eye(3), i % 3, axis=1)) for i in range(6)]
+
+        def undecided():
+            with patch.object(sphere_bound, 'layers', return_value=([], gate, charts)):
+                return sphere_bound.run(None, n=16, margin=.1, depth=2)[-1]['undecided']
+
+        self.assertEqual(undecided(), 0)
+        # Either side of the x=y seam now maps to the same coordinates.
+        charts[0] = linear(np.array([[2**-.5,0.], [2**-.5,0.], [0.,1.]]))
+        self.assertGreater(undecided(), 0)
+
+    def test_invalid_thresholds_cannot_pass(self):
+        for m in (-1.,np.nan,np.inf):
+            with self.assertRaises(ValueError):
+                inverse.run(None,'circle',64,1,1024,m,.05,16)
+            with self.assertRaises(ValueError):
+                inverse.run(None,'circle',64,1,1024,.5,m,16)
+            with self.assertRaises(ValueError):
+                certify.run('circle','missing',m,2,128,32,.05)
+            with self.assertRaises(ValueError):
+                list(domain.run(None,'sphere',32,1,m,12000))
+            with self.assertRaises(ValueError):
+                sphere_bound.run(None,margin=m)
+            with self.assertRaises(ValueError):
+                pair_bound.run(None,'klein',margin=m)
+
+    def test_direction_on_a_line(self):
+        x = torch.arange(100,dtype=torch.double)[:,None]*torch.tensor([[1.,-2.,2.]])
+        axes,local,quality,radius = frames(x,1,10)
+        v = (local[:,0]@axes.T)
+        torch.testing.assert_close((v*x[1]).sum(1).abs(),torch.full_like(quality,3.))
+        self.assertTrue((radius>0).all())
+        torch.testing.assert_close(quality,torch.ones_like(quality))
+
     @staticmethod
     def linear_gate(axis):
         # softplus(t) - softplus(-t) = t. Use an exactly known separating plane.
@@ -126,6 +236,100 @@ class MeshTests(unittest.TestCase):
 
 
 class ModelTests(unittest.TestCase):
+    def test_risk_keeps_domains_fixed(self):
+        from argparse import Namespace
+        net = MoE_BottleneckNet(64)
+        x = torch.randn(48,64)
+        snapshot = {k:v.clone() for k,v in net.state_dict().items()}
+        fit_risk(net,x,.6,Namespace(seed=2,batch=40,steps=6,strength=1))
+        changed = [k for k,v in net.state_dict().items() if not torch.equal(snapshot[k],v)]
+        self.assertTrue(any(k.startswith('moe.experts.') for k in changed))
+        self.assertTrue(any(k.startswith('autoencoder.decoder.') for k in changed))
+        self.assertTrue(all(k.startswith(('moe.experts.','autoencoder.decoder.')) for k in changed))
+
+    def test_equal_count_cover_and_selected_centers(self):
+        t = np.linspace(0,2*np.pi,96,endpoint=False)
+        x = np.c_[np.cos(t),np.sin(t)]
+        local,control,history = search(x,1,3,nn=6)
+        self.assertEqual(len(local),len(control))
+        self.assertEqual(history[-2]['passed'],1)
+        _,target,_,_,valid = prior(x,1,len(local),6,3,anchors=local)
+        np.testing.assert_array_equal(target[local].argmax(1),np.arange(len(local)))
+        self.assertTrue(valid[local].diagonal().all())
+        with self.assertRaises(ValueError):
+            prior(x,1,2,6,3,anchors=[0,0])
+
+    @staticmethod
+    def nonlinear_model():
+        class Signed(torch.nn.Module):
+            def __init__(self,sign):
+                super().__init__()
+                self.sign = sign
+
+            def forward(self,h):
+                return self.sign*h,h
+
+        net = MoE_BottleneckNet(2,bottleneck_dim=2,n_experts=2)
+        net.autoencoder.encode = lambda x,t:x/t.clamp_min(.5)
+        net.autoencoder.decode = torch.relu
+        net.moe.gate = torch.nn.Identity()
+        net.moe.experts = torch.nn.ModuleList([Signed(1),Signed(-1)])
+        return net
+
+    def test_soft_error_decomposition(self):
+        # 两个专家等权，分别输出 0 和 1。先混合特征再解码会错误地输出 0。
+        x = torch.tensor([[1.,1.],[-1.,-1.]],dtype=torch.double)
+        r = inspect_soft(self.nonlinear_model(),x,channels=0,scale=2.)
+        self.assertEqual(r['max_delta'],0.)
+        self.assertAlmostEqual(r['soft_rmse']**2,5.)
+        self.assertAlmostEqual(r['disagreement']**2,1.)
+        self.assertAlmostEqual(r['expert_rmse']**2,r['soft_rmse']**2+r['disagreement']**2)
+
+    def test_soft_sample_trajectory(self):
+        x = torch.tensor([[.2,-.3],[-.15,.25]])
+        final,frames = sample(self.nonlinear_model(),x.clone(),split_time=.5,hard=False)
+        times = torch.linspace(.01,.99,100)
+        dt = times[1]-times[0]
+        path = []
+        for t in times:
+            h = x/t.clamp_min(.5)
+            y = h.relu()
+            if t>=.5:
+                a,b = h.softmax(1).split(1,1)
+                y = a*y+b*(-h).relu()
+            x = x+(y-x)*(dt/(1-t))
+            path.append(x[0])
+        torch.testing.assert_close(final,x)
+        torch.testing.assert_close(frames,torch.stack(path[::4]+path[-1:]))
+
+    def test_mixtures(self):
+        net = MoE_BottleneckNet(64)
+        x = torch.randn(8,64)
+        t = x.new_full((8,1),.99)
+        h = net.autoencoder.encode(x,t)
+        f,g = net.moe.expert_outputs(h)
+        with self.assertRaisesRegex(ValueError,'requires a decoder'):
+            net.moe(h)
+        y = net.autoencoder.decode(f.flatten(0,1)).unflatten(0,g.shape)
+        expected = net.autoencoder.decode((f*g[...,None]).sum(1))
+        torch.testing.assert_close(FeatureMix(net)(x,t)[0],expected)
+        torch.testing.assert_close(net(x,t)[0],(y*g[...,None]).sum(1))
+        w = weights(net.moe.gate(h))
+        torch.testing.assert_close(Partition(net)(x,t)[0],(y*w[...,None]).sum(1))
+        r = dict(mode='soft',soft_w1=2.,soft=3.,hard=4.)
+        self.assertEqual(next(label_mixtures([r],True)),dict(mode='feature',feature_w1=2.,feature=3.,hard=4.))
+        self.assertEqual(next(label_mixtures([r],False)),r)
+
+    def test_agreement_keeps_routing_fixed(self):
+        from argparse import Namespace
+        net = MoE_BottleneckNet(64)
+        x = torch.randn(48,64)
+        snapshot = {k:v.clone() for k,v in net.state_dict().items()}
+        fit_agreement(net,x,.6,Namespace(seed=2,batch=8,steps=6,strength=3.))
+        changed = [k for k,v in net.state_dict().items() if not torch.equal(snapshot[k],v)]
+        self.assertTrue(changed)
+        self.assertTrue(all(k.startswith('moe.experts.') for k in changed))
+
     def test_sparse_boundary_across_scales(self):
         x = np.ones((40,3))
         for large,expected in [([2,3,4],5),([1,2,5],15)]:
@@ -179,6 +383,8 @@ class ModelTests(unittest.TestCase):
         adapter = NoiseEncoder(64)
         with torch.no_grad():
             adapter.net[-1].bias.fill_(1.)
+        base = model.autoencoder
         attach(model, adapter.state_dict(), 'cpu')
+        self.assertIs(certify.clean_base(model),base)
         self.assertTrue(torch.equal(model.autoencoder.encode(x, t), clean))
         self.assertFalse(torch.equal(model.autoencoder.encode(x, t / 2), noisy))

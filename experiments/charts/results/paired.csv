@@ -1,4 +1,4 @@
-dataset,seed,mode,train_share,test_share,W1_soft,W1_hard,soft,hard,fixed,oracle
+dataset,seed,mode,train_share,test_share,W1_feature,W1_hard,feature,hard,fixed,oracle
 etth2,1,K1,,,1.01657907,1.01657907,0.13323167,0.13323167,,
 etth2,1,Wide,,,1.02695139,1.02695139,0.15047553,0.15047553,,
 etth2,1,orig,1.0,1.0,1.0266941615581697,1.0266941615581697,0.12638821928123936,0.12638821957432578,0.12638821957432578,0.12638821957432578

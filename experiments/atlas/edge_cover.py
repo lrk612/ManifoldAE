@@ -41,6 +41,16 @@ def split_count(ids,edge,region,min_points):
     return int((np.bincount(labels)>=min_points).sum())
 
 
+def core_splits(x,d,nn,seed,k):
+    """Check for disjoint boundary traces where the prior has full supervision."""
+    adj,nbr = graph(x,nn)
+    ids,edge = boundary_samples(x.astype(float),adj,nbr[:,:nn//2],d)
+    dist,anchors = centers(x,adj,k,seed,False)
+    near = dist.min(1)
+    core = dist-near[:,None] <= np.quantile(near,.90)/6
+    return [i for i,region in enumerate(core.T) if split_count(ids,edge,region,d+1)>1]
+
+
 def screen(x,d,seeds,nn=40,limit=.10):
     adj,nbr = graph(x,nn)
     ids,edge = boundary_samples(x.astype(float),adj,nbr,d)

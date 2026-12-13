@@ -11,13 +11,13 @@ from scipy.special import expit
 import torch
 
 from pilot import OUT, load
-from certify import _affine, layers, norm, frame, extent, ManifoldDataset
+from certify import _affine, layers, norm, frame, extent, ManifoldDataset, clean_base
 from domain import cells0
 
 
 @torch.no_grad()
 def decoders(net):
-    d = net.autoencoder.decoder
+    d = clean_base(net).decoder
     tail = [(*_affine(d[2]),d[3]),_affine(d[4])]
     return [[(*_affine(e.decoder[0]),e.decoder[1]),
              (*_affine(d[0],e.decoder[2]),d[1]),*tail] for e in net.moe.experts]
@@ -65,6 +65,8 @@ def subset(state,i):
 
 
 def inspect(name,cells,h,model,decoder,pr,margin):
+    if not np.isfinite(margin) or margin<0:
+        raise ValueError('The logit margin must be finite and nonnegative.')
     common,gate,experts = model
     x,q,r = frame(name,cells,h)
     state = x,q,np.zeros_like(x),r,[]
@@ -75,6 +77,8 @@ def inspect(name,cells,h,model,decoder,pr,margin):
     if not np.isfinite(s+ds).all():
         raise FloatingPointError(name)
     viable = s+ds >= (s-ds).max(1,keepdims=True)-margin-1.e-10
+    if not viable.any(1).all():
+        raise ArithmeticError('No candidate expert in a nonempty cell.')
     worst = np.zeros(len(x))
     for k,(first,last) in enumerate(experts):
         i = np.flatnonzero(viable[:,k])
@@ -96,6 +100,9 @@ def inspect(name,cells,h,model,decoder,pr,margin):
 
 
 def run(net,name,start,depth,cap,margin,tolerance,batch):
+    if (start<16 or depth<0 or cap<1 or batch<1 or not np.isfinite(tolerance)
+            or tolerance<=0 or not np.isfinite(margin) or margin<0):
+        raise ValueError('Invalid grid, margin, tolerance or subdivision budget.')
     seed = getattr(net,'data_seed',1)
     pr = ManifoldDataset(name,high_dim=64,seed=seed).projection_matrix.T.astype(float)
     model = layers(net,name)

@@ -27,7 +27,9 @@ def table(path, records):
 
 def tangent_results(folder):
     """Read the stdout of certify.py. Ignore unrelated jobs in the same logs."""
-    for name in ('ranktest','bounds_md','screen1','screen2','screen3'):
+    for name in ('ranktest','bounds_md','screen1','screen2','screen3',
+                 'scaleAudit','interval5','interval6','interval7','retryBound','fine_bound','probeverify',
+                 *('audit_'+s for s in NAMES),*('check12_'+s for s in NAMES)):
         path = folder/(name+'.log')
         if not path.is_file():
             continue
@@ -44,8 +46,131 @@ def tangent_results(folder):
                 settings = None
 
 
-def gather(root,dest,replicates):
+def label_mixtures(records,feature):
+    """Keep the optional feature-space control distinct from output-space Soft."""
+    for row in records:
+        if feature:
+            row = {('feature'+k[4:] if k=='soft' or k.startswith('soft_') else k):v
+                   for k,v in row.items()}
+            if row.get('mode')=='soft':
+                row['mode']='feature'
+        yield row
+
+
+def supplementary(root,dest):
+    transfer = [r for p in sorted((root/'soft_transfer').glob('*.csv')) for r in rows(p)]
+    if transfer:
+        table(dest/'soft_transfer.csv',transfer)
+    outputs = [r for p in sorted((root/'output_mix').rglob('*.csv')) for r in rows(p)]
+    if outputs:
+        for record in outputs:
+            if 'grid_grid' in record:
+                record['grid_size'] = record.pop('grid_grid')
+        table(dest/'output_mix.csv',outputs)
+    index = {(r['tag'],r['name']):r for r in outputs if r['seed']=='1'}
+    modes = []
+    for file in sorted(root.glob('*/partition_*_128.csv')):
+        records = rows(file)
+        first = records[0]
+        if [r['kind'] for r in records]==['soft','partition']:
+            first['kind']='feature'
+            obs = index.get((first['tag'],first['name']))
+            if obs and obs.get('grid_size'):
+                assert (first['grid'],first['collar'])==(obs['grid_size'],obs['grid_collar'])
+                results = {k[5:]:v for k,v in obs.items() if k.startswith('grid_')}
+                results['grid'] = results.pop('size')
+                records.append(dict(tag=first['tag'],name=first['name'],kind='output',
+                                    **results,w1=obs['output_w1'],support_dist=obs['output_support']))
+        power = file.with_name(file.name.replace('partition_','power_',1))
+        if power.exists():
+            records.extend(rows(power))
+        modes.extend(records)
+    if modes:
+        table(dest/'partition.csv',modes)
+    choices = []
+    groups = ('unified*','check[0-9]*','fine[0-9]*','probe[0-9]*')
+    logs = [p for pat in groups for p in root.glob(pat+'/choices_*.csv')]
+    for file in sorted(logs):
+        tag = file.parent.name
+        trials = rows(file)
+        name = trials[-1]['name']
+        row = dict(tag=tag,**trials[-1])
+        if row['decision']=='accepted' and (file.parent/f'{name}_128_0.5.csv').exists():
+            geom, = rows(file.parent/f'{name}_128_0.5.csv')
+            row.update(output=geom['blend'])
+            row.update({k:geom[k] for k in ('hard','hard_max','support_max','seam_edges','seam_overlap',
+                                            'seam_gap_median','seam_c1_median')})
+            disk = rows(file.parent/f'disk_{name}_256_0.5.csv')
+            boundary = file.parent/f'strip_edge_{name}_128_0.5.csv'
+            for group in ('A','U'):
+                row[group] = sum(int(r['pl_pass']) for r in disk if r['domain']==group)
+                if boundary.is_file():
+                    row[group+'_edge'] = sum(int(r['edge_pass']) for r in rows(boundary)
+                                             if r['domain']==group)
+            if (tag,name) in index:
+                obs = index[tag,name]
+                assert abs(float(obs['output_rms'])-float(geom['blend']))<1.e-7
+                row.update(output=obs['output_rms'],output_w1=obs['output_w1'])
+        choices.extend(dict(tag=tag,**r) for r in trials[:-1])
+        choices.append(row)
+    if choices:
+        table(dest/'unified.csv',choices)
+    if (root/'gap_map.csv').exists():
+        table(dest/'gap_map.csv',rows(root/'gap_map.csv'))
+    comparisons = []
+    for file in sorted(root.glob('split*/search.csv')):
+        for record in rows(file)[-2:]:
+            method = record['method']
+            checks = file.parent/method/'audit.csv'
+            if checks.is_file():
+                records = rows(checks)
+                record.update(admitted=sum(int(r['accepted']) for r in records),
+                              train_max=max(float(r['max_error']) for r in records if r['max_error']),
+                              secant=max(float(r['max_secant']) for r in records if r['max_secant']))
+            flow = file.parent/'flow.csv'
+            if flow.is_file():
+                values = [r for r in rows(flow) if r['tag']==file.parent.name+'/'+method]
+                record.update({k:values[0][k] for k in ('soft','hard','hard_w1','soft_w1')})
+                record.update(both=sum(int(r['both_ok']) for r in values),
+                              switches=sum(int(r['switches']) for r in values),
+                              worst=max(float(r['worst_error']) for r in values))
+            comparisons.append(record)
+    if comparisons:
+        table(dest/'local_split.csv',comparisons)
+    risk = []
+    for file in sorted(root.glob('risk*/r[01]/audit_*.csv')):
+        checks = rows(file)
+        name = checks[0]['name']
+        record = {k:checks[0][k] for k in ('name','tag','source','strength')}
+        record.update(K=len(checks),accepted=sum(int(r['accepted']) for r in checks),
+                      train_max=max(float(r['max_error']) for r in checks if r['max_error']),
+                      secant=max(float(r['max_secant']) for r in checks if r['max_secant']))
+        if name=='lorenz':
+            flow = file.parent.parent/'flow.csv'
+            if flow.exists():
+                vals = [r for r in rows(flow) if r['tag']==record['tag']]
+                record.update({k:vals[0][k] for k in ('soft','hard','soft_w1','hard_w1')})
+                record.update(both=sum(int(r['both_ok']) for r in vals),
+                              switches=sum(int(r['switches']) for r in vals),
+                              worst=max(float(r['worst_error']) for r in vals))
+        else:
+            geom = file.parent/f'{name}_128_0.5.csv'
+            if geom.exists():
+                obs, = rows(geom)
+                record.update({k:obs[k] for k in ('soft','hard','support_max','seam_gap_median',
+                                                'seam_c1_median','seam_overlap')})
+            disk = file.parent/f'disk_{name}_256_0.5.csv'
+            if disk.exists():
+                record['pl_passed'] = sum(int(r['pl_pass']) for r in rows(disk))
+        risk.append(record)
+    if risk:
+        table(dest/'risk.csv',risk)
+
+
+def gather(root,dest,replicates,feature_controls=False):
     dest.mkdir(parents=True,exist_ok=True)
+    def save(path,records):
+        table(path,list(label_mixtures(records,feature_controls)))
     geometry,domains,sampling,compatibility = [],[],[],[]
     main = ['base','cvel']
     controls = ['v7short','v7wide','euclid','graph2','local','graph4']
@@ -85,18 +210,20 @@ def gather(root,dest,replicates):
         sampling.extend(dict(tag=tag,**r) for r in values)
     for name,records in [('geometry',geometry),('domains',domains),('compatibility',compatibility),
                          ('generation',sampling)]:
-        table(dest/(name+'.csv'),records)
+        save(dest/(name+'.csv'),records)
     field = []
     for tag in ['uniform','chart_cal','aligned','aligned_cal']:
         for name in ['ks','lo','cylinder','fhn_stable']:
             path = root/'pde_transfer'/tag/f'{name}_scores.csv'
             if tag=='uniform' or path.is_file():
                 field.extend(dict(run=tag,**r) for r in rows(path))
-    table(dest/'fields.csv',field)
+    save(dest/'fields.csv',field)
     table(dest/'field_probe.csv',rows(root/'field_probe.csv'))
     bounds,radial,inverse,edges = [],[],[],[]
     repeated = [f'{p}{s}' for p in ('mdft','edft') for s in (1,2,3)]
-    for tag in ['cvel']+(repeated if replicates else []):
+    extra = sorted(f.name for pat in ('unified*','fine[0-9]*','check[0-9]*','probe[0-9]*')
+                   for f in root.glob(pat) if f.is_dir())
+    for tag in ['cvel']+(repeated if replicates else [])+extra:
         edge = root/tag/'strip_edge_mobius_128_0.5.csv'
         if edge.exists():
             edges.extend(dict(tag=tag,**r) for r in rows(edge))
@@ -157,7 +284,7 @@ def gather(root,dest,replicates):
                 result[r['mode']+'_w1'] = r['w1']
         checked.append(result)
     if checked:
-        table(dest/'edge_models.csv',checked)
+        save(dest/'edge_models.csv',checked)
     ranks = list(tangent_results(root/'jobs'))
     if ranks:
         table(dest/'tangent.csv',ranks)
@@ -166,22 +293,76 @@ def gather(root,dest,replicates):
         if values:
             table(dest/(folder+'.csv'),values)
     flow = root/'lorenz_cal.csv'
-    table(dest/'lorenz.csv',rows(flow if flow.is_file() else root/'lorenz.csv'))
+    save(dest/'lorenz.csv',rows(flow if flow.is_file() else root/'lorenz.csv'))
     series = []
     for path in sorted((root/'real_check'/'uniform').glob('*/scores.csv')):
         series.extend(rows(path))
-    table(dest/'series.csv',series)
+    save(dest/'series.csv',series)
     extra = []
     for path in sorted((root/'real_refine'/'keep').glob('*/scores.csv')):
         extra.extend(rows(path))
     if extra:
-        table(dest/'series_refine.csv',extra)
+        save(dest/'series_refine.csv',extra)
+    for folder in ('admission','bridges'):
+        values = [r for f in sorted((root/folder).rglob('*.csv')) for r in rows(f)]
+        if values:
+            table(dest/(folder+'.csv'),values)
+    values = [r for f in sorted(root.glob('*dft*/analytic.csv')) for r in rows(f)]
+    if values:
+        table(dest/'analytic.csv',values)
+    supplementary(root,dest)
+    extension = []
+    for method in ('tc','tg','ac','ag'):
+        for name in NAMES:
+            path = root/method/f'{name}_128_0.5.csv'
+            if path.exists():
+                r = rows(path)[0]
+                row = dict(tag=method,name=name,hard=r['hard'],soft=r['soft'],maximum=r['hard_max'],
+                           gap_median=r['seam_gap_median'],c1_median=r['seam_c1_median'],
+                           gap_max=r['seam_gap_max'],c1_p95=r['seam_c1_p95'],
+                           cycle_jac_p95=r['seam_cycle_jac_p95'],
+                           both_fraction=r['seam_overlap'])
+                path = root/method/f'disk_{name}_256_0.5.csv'
+                if path.exists():
+                    rec = rows(path)
+                    row.update(domains=len(rec),pl_ok=sum(int(a['pl_pass']) for a in rec))
+                extension.append(row)
+        for path in sorted((root/'pde_transfer'/method).glob('*_reconstruction.csv')):
+            for r in rows(path):
+                extension.append(dict(tag=method,name=r['name'],hard=r['hard_nrmse'],soft=r['soft_nrmse'],
+                                      gap_median=r['gap50'],both_ok=r['both_ok'],switches=r['switches'],
+                                      worst_switch=r['worst_error']))
+        path = root/('lorenz_tan.csv' if method.startswith('t') else f'lorenz_{method}.csv')
+        if path.exists():
+            rec = [r for r in rows(path) if r['tag']==method]
+            if rec:
+                extension.append(dict(tag=method,name='lorenz',hard=rec[0]['hard'],soft=rec[0]['soft'],
+                                      both_ok=sum(int(r['both_ok']) for r in rec),
+                                      switches=sum(int(r['switches']) for r in rec),
+                                      worst_switch=max(float(r['worst_error']) for r in rec)))
+    for family,filename in [('t','tangent_fit.csv'),('a','agreement.csv')]:
+        subset = [r for r in extension if r['tag'].startswith(family)]
+        if subset:
+            save(dest/filename,subset)
     independent = []
     for path in sorted((root/'general').glob('*/*.csv')):
         for r in rows(path):
+            r.setdefault('fit_seed',r['seed'])
+            if r['model']=='v7':
+                r['fit_seed'] = r['seed']
             r.setdefault('edge_aware',int(path.parent.name.startswith('edge')))
             r.setdefault('multiscale',int(path.parent.name.startswith('scale')))
             r.setdefault('nn',40)
+            r['run'] = path.parent.name
+            if r['model']=='atlas':
+                for key,file in [('radial_failures','radial_'+r['name']+'_64_0.5.csv'),
+                                 ('unresolved','inverse_'+r['name']+'_0.5.csv'),
+                                 ('undecided','pair_bound_'+r['name']+'_64_0.5.csv')]:
+                    f = path.parent/'refined'/file
+                    if f.exists():
+                        rec = rows(f)
+                        r[key] = (sum(1-int(x['radial_pass']) for x in rec)
+                                  if key=='radial_failures' else rec[-1][key])
             if r['name']=='mobius':
                 edge = path.parent/'refined'/'strip_edge_mobius_128_0.5.csv'
                 if edge.exists() and r['model']=='atlas':
@@ -189,7 +370,7 @@ def gather(root,dest,replicates):
                     r['edge_passed'] = sum(int(x['edge_pass'] or 0) for x in values)
             independent.append(r)
     if independent:
-        table(dest/'independent.csv',independent)
+        save(dest/'independent.csv',independent)
 
 
 if __name__=='__main__':
@@ -197,5 +378,7 @@ if __name__=='__main__':
     p.add_argument('--root',type=Path,default=HERE/'out')
     p.add_argument('--dest',type=Path,default=HERE/'results')
     p.add_argument('--replicates',action='store_true')
+    p.add_argument('--feature-controls',action='store_true',
+                   help='Only for control archives that mixed the hidden features before decoding.')
     args = p.parse_args()
-    gather(args.root,args.dest,args.replicates)
+    gather(args.root,args.dest,args.replicates,args.feature_controls)

@@ -167,6 +167,9 @@ class Index:
         return np.where(self.keys[i] == ids, self.order[i], -1)
 
 def run(net, name, n=64, margin=.5, depth=5, max_cells=350000, reach=3):
+    if (n<32 or depth<0 or not np.isfinite(margin) or margin<0
+            or max_cells<n**2 or reach<1):
+        raise ValueError('Invalid grid size, depth, margin, reach or cell budget.')
     model = layers(net, name)
     cells = np.indices((n, n), dtype=np.int64).reshape(2, -1).T
     offsets = np.array([[0, 0], [0, 1], [1, 0], [1, 1]])

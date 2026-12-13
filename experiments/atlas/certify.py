@@ -14,6 +14,7 @@ import numpy as np
 from scipy.special import expit
 import torch
 from pilot import load
+from noise import Corrected
 from topology import ManifoldDataset, _surface
 
 
@@ -24,12 +25,19 @@ def _affine(layer, prev=None):
             layer(prev.bias).numpy())
 
 
+def clean_base(net):
+    # At fixed t=.99 the time correction and its spatial derivative vanish.
+    base = net.autoencoder
+    return base.backbone if isinstance(base,Corrected) else base
+
+
 @torch.no_grad()
 def layers(net, name):
     """Fold affine pairs, observation projection, and fixed time embedding."""
     pr = ManifoldDataset(name, high_dim=64, seed=getattr(net,'data_seed',1)).projection_matrix.astype(float)
-    e = net.autoencoder.encoder
-    t = net.autoencoder.time_embed(torch.tensor([[.99]], dtype=torch.double)).numpy()[0]
+    base = clean_base(net)
+    e = base.encoder
+    t = base.time_embed(torch.tensor([[.99]], dtype=torch.double)).numpy()[0]
     a, b = _affine(e[0])
     common = [(.99*pr.T @ a[:64], b+t @ a[64:], e[1]), (*_affine(e[2]), e[3])]
     g = net.moe.gate
@@ -205,6 +213,8 @@ def sv2(j):
     return .5*(x-y), .5*(x+y)
 
 def inspect(name, cells, half, model, margin, floor):
+    if not np.isfinite([margin,floor]).all() or min(margin,floor)<0:
+        raise ValueError('Use finite, nonnegative margin and singular value threshold.')
     common, gate, experts = model
     x, Q, r = frame(name, cells, half)
     state = x, np.zeros_like(x), Q, np.zeros_like(Q), r, []
@@ -212,6 +222,8 @@ def inspect(name, cells, half, model, margin, floor):
         state = hidden(state, layer)
     s, ds, jg, rg = output(hidden(state, gate[0]), gate[1], tight=False)
     possible = (s+ds >= (s-ds).max(1, keepdims=True)-margin)
+    if not np.isfinite(s+ds).all() or not possible.any(1).all():
+        raise FloatingPointError('Invalid gate enclosure or missing candidate.')
     safe = np.ones(len(x), bool)
     if name == 'circle':
         # At most two relevant logits in each final interval. Every difference
@@ -258,6 +270,9 @@ def circle_routes(model, ends, margin):
 
 
 def run(name, tag, margin, depth, batch, start, floor):
+    if (not np.isfinite([margin,floor]).all() or min(depth,margin,floor)<0
+            or batch<1 or start<16):
+        raise ValueError('Invalid grid, depth, margin, floor or batch size.')
     tic = time.time()
     net = load(name, tag).double().eval()
     model = layers(net, name)
@@ -317,8 +332,6 @@ if __name__ == '__main__':
     parser.add_argument('--start', type=int, default=32)
     parser.add_argument('--floor', type=float, default=.05)
     args = parser.parse_args()
-    if min(args.floor, args.margin, args.depth) < 0 or args.start < 16:
-        parser.error('use nonnegative parameters and --start >= 16')
     torch.set_num_threads(1)
     print(args)
     run(**vars(args))

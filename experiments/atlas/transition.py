@@ -18,7 +18,7 @@ import torch
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT))
-from core.model import MoE_BottleneckNet
+from core.model import MoE_BottleneckNet, decode_soft
 from manifolds.datasets import ManifoldDataset
 
 SYSTEMS = ('circle', 'sphere', 'torus', 'mobius', 'klein')
@@ -174,15 +174,15 @@ def _interface(model, name, obs, q, a, b, radius, tol):
     yb, jb = _derivative(fb, x, tangent)
     side = torch.maximum((ya-x).norm(dim=1), (yb-x).norm(dim=1))
     h, g = moe.expert_outputs(_features(model, x))
-    y_soft = base.decode((g[:, :, None]*h).sum(1))
-    y_post = (g[:, :, None]*base.decode(h.flatten(0, 1)).view(len(x), g.shape[1], -1)).sum(1)
+    y_soft = decode_soft(base.decode,h,g)
+    y_feature = base.decode((g[:, :, None]*h).sum(1))  # separate feature-mixing control
     stats = {
         'gap': (ya-yb).norm(dim=1),
         'side': side,
         'c1': frob(ja-jb),
         'identity_c1': torch.maximum(frob(ja-tangent), frob(jb-tangent)),
-        'soft_feature': (y_soft-x).norm(dim=1),
-        'soft_output': (y_post-x).norm(dim=1),
+        'feature': (y_feature-x).norm(dim=1),
+        'soft_output': (y_soft-x).norm(dim=1),
     }
     # Retain the larger of the two directional discrepancies at each crossing.
     ab, ba = directed(first, second), directed(second, first)
@@ -206,7 +206,7 @@ def evaluate(model, name, n=96, *, seed=1, overlap_radius=.02, tolerance=.05):
 
     Expects a CPU float64 MoE with globally shared encoder/decoder. The grid has
     n*n samples on all five systems. Radius and tolerance are fractions of the
-    RMS centered input radius. C0, side, transition, cycle, soft_feature and
+    RMS centered input radius. C0, side, transition, cycle, feature and
     soft_output are in observation units. C1 is the RMS tangent derivative jump.
     """
     if name not in SYSTEMS or n < 8 or overlap_radius <= 0 or tolerance <= 0:
@@ -223,7 +223,7 @@ def evaluate(model, name, n=96, *, seed=1, overlap_radius=.02, tolerance=.05):
         out = dict(system=name, grid=n, edges=len(q), third_intervenes=third, width_max=width,
                    radius=scale, tolerance=tolerance, overlap_radius=overlap_radius,
                    both_ok=None, overlap=None)
-        fields = ('gap', 'side', 'c1', 'identity_c1', 'soft_feature', 'soft_output',
+        fields = ('gap', 'side', 'c1', 'identity_c1', 'feature', 'soft_output',
                   'transition', 'transition_c1', 'cycle_z', 'cycle', 'cycle_jac')
         rows = {key: [] for key in fields}
         both = overlap = 0

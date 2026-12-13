@@ -150,6 +150,8 @@ def adjacent(a,b,block,basis):
 
 
 def run(net, n=32, margin=.5, depth=5, max_cells=350000):
+    if n<16 or depth<0 or margin<0 or not np.isfinite(margin) or max_cells<6*n**2:
+        raise ValueError('Invalid grid size, depth, margin or cell budget.')
     model = layers(net,'sphere')
     cells = np.indices((6,n,n),dtype=np.int64).reshape(3,-1).T
     offsets = np.array([[0,i,j] for i in (0,1) for j in (0,1)])

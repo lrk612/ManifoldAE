@@ -25,18 +25,25 @@ def check(seed):
         max_error = errors.max(1)
         i = 32768
         anchor = torch.from_numpy(x[i : i + 1])
-        g, _, _, _, soft, _, _ = outputs(model, anchor)
+        g, z, _, _, soft, _, _ = outputs(model, anchor)
         assert abs(g[0, 0] - 0.5) < 1e-9
         y_mean = (y[i, 0] + y[i, 1]) / 2
+        np.testing.assert_allclose(soft.numpy()[0], y_mean, rtol=0, atol=1e-9)
+        # Feature mixing is a control only. Soft averages decoded observations.
+        features = [expert.decoder(z[:, k]) for k, expert in enumerate(model.moe.experts)]
+        feature = model.autoencoder.decode((g.unsqueeze(-1) * torch.stack(features, dim=1)).sum(1))
         row = dict(
             seed=seed,
             boundary_deg=np.degrees(r),
             err_0=errors[i, 0],
             err_1=errors[i, 1],
             gap=np.linalg.norm(y[i, 0] - y[i, 1]),
+            feature_err=np.linalg.norm(feature.numpy()[0] - x[i]),
             soft_err=np.linalg.norm(soft.numpy()[0] - x[i]),
             output_avg_err=np.linalg.norm(y_mean - x[i]),
         )
+        midpoint_sq = (row['err_0'] ** 2 + row['err_1'] ** 2) / 2 - row['gap'] ** 2 / 4
+        np.testing.assert_allclose(row['soft_err'] ** 2, midpoint_sq, rtol=0, atol=1e-10)
         for threshold, key in [(0.05, '05'), (0.1, '10')]:
             if max_error[i] > threshold:
                 row['left_deg_' + key] = row['right_deg_' + key] = row['total_deg_' + key] = 0.0

@@ -77,11 +77,16 @@ def embedding(adj, ids, center, d):
     return ids[ls], (y-y.mean(0))/scale
 
 
-def prior(x, d, k, nn, seed, euclidean=False, spread=1.):
+def prior(x, d, k, nn, seed, euclidean=False, spread=1., anchors=None):
     adj,nbr = graph(x,nn)
     if connected_components(adj,return_labels=False)>k:
         raise ValueError('More connected components than available experts')
-    dist,anchors = centers(x,adj,k,seed,euclidean)
+    if anchors is None:
+        dist,anchors = centers(x,adj,k,seed,euclidean)
+    else:
+        if euclidean or len(set(anchors))!=k or len(anchors)!=k or min(anchors)<0 or max(anchors)>=len(x):
+            raise ValueError('Expected distinct graph centers within the training set.')
+        dist = dijkstra(adj,indices=anchors).T.copy()
     nearest = dist.min(1)
     scale = np.quantile(nearest,.90)
     if scale<=1e-10 or not np.isfinite(scale):

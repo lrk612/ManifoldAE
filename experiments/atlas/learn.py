@@ -25,7 +25,11 @@ def experts(moe,h):
     return block('decoder',z).transpose(0,1), z.transpose(0,1)
 
 
-def train(name,cfg,*,data_seed=1,log_root=ROOT/'log'):
+class NoCover(ValueError):
+    """Every proposed training cover failed a geometric check."""
+
+
+def train(name,cfg,*,data_seed=1,log_root=ROOT/'log',anchors=None):
     dest = OUT/cfg.tag/f'{name}.pth'
     if dest.exists():
         return
@@ -35,6 +39,11 @@ def train(name,cfg,*,data_seed=1,log_root=ROOT/'log'):
     torch.manual_seed(cfg.seed)
     d = SYSTEMS[name][0]
     k = cfg.factor*d
+    if anchors is not None:
+        if cfg.auto:
+            raise ValueError('Supply graph centers or select them automatically.')
+        k = len(anchors)
+        cfg.anchors = list(map(int,anchors))
     if cfg.auto:
         from cover import choose
         if cfg.euclidean:
@@ -49,8 +58,8 @@ def train(name,cfg,*,data_seed=1,log_root=ROOT/'log'):
             k, trials = choose(data.numpy(), d, cfg.seed, cfg.nn, cfg.spread, cfg.limit)
         print('COVER', name, trials, flush=True)
         if k is None:
-            raise ValueError(f'{name}: no candidate passed the distance check')
-    nbr,target,mask,z,valid = prior(data.numpy(),d,k,cfg.nn,cfg.seed,cfg.euclidean,cfg.spread)
+            raise NoCover(f'{name}: no candidate passed the distance check')
+    nbr,target,mask,z,valid = prior(data.numpy(),d,k,cfg.nn,cfg.seed,cfg.euclidean,cfg.spread,anchors)
     nbr = torch.as_tensor(nbr,device=cfg.device)
     guide,mask,z,valid = [torch.as_tensor(a,device=cfg.device,dtype=torch.float32)
                           for a in (target,mask,z,valid)]

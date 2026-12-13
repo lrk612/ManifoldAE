@@ -121,11 +121,12 @@ class MoE_AE(nn.Module):
         return outputs, self.gate(h).softmax(dim=-1)
 
     def forward(self, x, hard=False, decode=None):
+        if not hard and decode is None:
+            raise ValueError("Soft inference requires a decoder. Use expert_outputs(h) for hidden states.")
         outputs, weights = self.expert_outputs(x)
-        if not hard and decode is not None:
+        if not hard:
             return decode_soft(decode, outputs, weights), weights.unsqueeze(-1)
-        if hard:
-            weights = nn.functional.one_hot(weights.argmax(-1), self.n_experts).to(outputs.dtype)
+        weights = nn.functional.one_hot(weights.argmax(-1), self.n_experts).to(outputs.dtype)
         weights = weights.unsqueeze(-1)
         selected = (weights * outputs).sum(dim=1)
         return (decode(selected) if decode is not None else selected), weights

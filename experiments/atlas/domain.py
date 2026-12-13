@@ -165,6 +165,8 @@ def unresolved(name,xy,h,s,ds,grad,err,k,m,origin,a):
 
 
 def run(net,name,n,depth,margin,cap):
+    if n<16 or depth<0 or cap<n or not np.isfinite(margin) or margin<=0:
+        raise ValueError('Use n >= 16, depth >= 0, cap >= n and a finite positive margin.')
     model = layers(net,name)
     cells,h = cells0(name,n)
     offsets = np.array([[-1,-1],[-1,1],[1,-1],[1,1]])

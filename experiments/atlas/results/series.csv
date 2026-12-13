@@ -1,4 +1,4 @@
-name,group,K,d,n_train,model,n_test,global_full,global_end,global_w1,soft_full,soft_end,soft_w1,hard_full,hard_end,hard_w1,active,edges,covered_edges,secants,rho_p95,rho_max,dual_points,dual_ok,switch_edges,switch_ok,switch_error_p95,warnings
+name,group,K,d,n_train,model,n_test,global_full,global_end,global_w1,feature_full,feature_end,feature_w1,hard_full,hard_end,hard_w1,active,edges,covered_edges,secants,rho_p95,rho_max,dual_points,dual_ok,switch_edges,switch_ok,switch_error_p95,warnings
 appliances,single,4,2,8192,phase1,3947,0.4220737374761608,0.4220737374761608,1.6754315537258042,,,,,,,,,,,,,,,,,,
 appliances,single,4,2,8192,v7,3947,,,,1.1135319756782356,1.1135319756782356,1.5931643634174342,1.1193726007334,1.1193726007334,1.5897658411233213,4,99241,82614,82634,1.9516726732254028,7.322290897369385,39,0,17586,0,1.8681048154830933,dual_above_5pct|secant_bound_failed
 appliances,single,4,2,8192,geo,3947,,,,1.1243727601902518,1.1243727601902518,1.6440228828748855,1.1425247721380016,1.1425247721380016,1.6352396518909307,3,99241,98761,101168,1.6895198822021484,6.068149566650391,198,0,3177,0,2.2166459560394287,dual_above_5pct|secant_bound_failed

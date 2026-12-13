@@ -39,13 +39,19 @@ for ax, title, row in zip(axes, ['A', 'B'], seams):
     q = np.c_[np.cos(t), np.sin(t)]
     x = torch.from_numpy(q @ pr.T)
     gate, _, _, _, soft, ys, _ = outputs(model, x)
+    # At the exact switch both experts have weight 1/2.
+    torch.testing.assert_close(soft, torch.einsum('bk,bkd->bd', gate, ys))
+    mid = len(d) // 2
+    np.testing.assert_allclose(
+        torch.linalg.vector_norm(soft[mid] - x[mid]).item(), float(row['output_avg_err']), atol=1e-9
+    )
     lengths = [float(row[key + '_deg_05']) for key in ['left', 'right', 'total']]
     ax.set_title(f"切换点 {title}    两位专家同时达标的弧宽 {lengths[-1]:.2f}°", fontsize=13, color=ink)
     ax.axvspan(-lengths[0], lengths[1], color=bg)
     ax.axhline(0.05, color='#a6b0b8', lw=1, ls='--')
     ax.axvline(0, color='#6c7b8c', ls=':', lw=1.35)
     for y, color, label in zip(
-        [ys[:, 0], ys[:, 1], soft], c, ['只用专家 0', '只用专家 1', 'Soft 混合后解码']
+        [ys[:, 0], ys[:, 1], soft], c, ['只用专家 0', '只用专家 1', 'Soft 逐专家解码后加权']
     ):
         ax.plot(d, torch.linalg.vector_norm(y - x, dim=-1).numpy(), color=color, label=label, lw=1.9)
     ax.set_xlim(-12, 12)
