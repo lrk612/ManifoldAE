@@ -29,7 +29,8 @@ def tangent_results(folder):
     """Read the stdout of certify.py. Ignore unrelated jobs in the same logs."""
     for name in ('ranktest','bounds_md','screen1','screen2','screen3',
                  'scaleAudit','interval5','interval6','interval7','retryBound','fine_bound','probeverify',
-                 *('audit_'+s for s in NAMES),*('check12_'+s for s in NAMES)):
+                 *('audit_'+s for s in NAMES),*('check12_'+s for s in NAMES),
+                 *('verifyD_'+s for s in NAMES)):
         path = folder/(name+'.log')
         if not path.is_file():
             continue
@@ -58,6 +59,64 @@ def label_mixtures(records,feature):
 
 
 def supplementary(root,dest):
+    cross = []
+    for path in sorted(root.glob('cross[0-9]*/choices_*.csv')):
+        trials = rows(path)
+        name = trials[-1]['name']
+        results = path.parent/f'{name}.csv'
+        if not results.is_file():
+            continue
+        method = rows(results)
+        assert trials[-1]['decision']=='accepted' and [r['model'] for r in method]==['v7','atlas']
+        boundary = path.parent/'strip_edge_mobius_128_0.5.csv'
+        if name=='mobius' and boundary.exists():
+            for domain in ('A','U'):
+                method[1][domain+'_edge'] = sum(int(v['edge_pass']) for v in rows(boundary)
+                                                if v['domain']==domain)
+        cross.extend(dict(tag=path.parent.name,**r) for r in method)
+    if cross:
+        table(dest/'matched_pairs.csv',cross)
+    all_pairs = [r for p in sorted((root/'secant_audit').rglob('*.csv')) for r in rows(p)]
+    if all_pairs:
+        table(dest/'secant_audit.csv',all_pairs)
+    routing = []
+    for path in sorted(root.glob('route*/closed.csv')):
+        actual = rows(path.parent/'flow.csv')
+        for r in rows(path):
+            tag = r['tag']
+            if tag==r['source']:
+                if any(s['tag']==tag for s in routing):
+                    continue
+                scores = rows((root/tag).parent/'flow.csv')
+                audit = rows(root/tag/'audit_lorenz.csv')
+                r.update(accepted=sum(int(c['accepted']) for c in audit))
+            else:
+                scores = actual
+                audit = rows(root/tag/'audit_lorenz.csv')
+                r.update(uncovered=audit[0]['uncovered'],violations=audit[0]['violations'],
+                         accepted=sum(int(c['accepted']) for c in audit))
+            traj = [v for v in scores if v['tag']==tag]
+            if len(traj)!=10:
+                raise ValueError(f'Expected ten trajectories for {tag}')
+            r.update({k:traj[0][k] for k in ('hard','soft','hard_w1','soft_w1')})
+            r.update(worst=max(float(v['worst_error']) for v in traj))
+            routing.append(r)
+    if routing:
+        table(dest/'reroute.csv',routing)
+    floor = [r for path in sorted((root/'metric_floor').glob('*.csv')) for r in rows(path)]
+    if floor:
+        table(dest/'metric_floor.csv',floor)
+    limits = [r for path in sorted((root/'graph_limit').glob('*.csv')) for r in rows(path)]
+    if limits:
+        table(dest/'graph_limit.csv',limits)
+    # These experiments use observation-space mixing in both training and evaluation.
+    fields = [dict(run=tag,**r) for tag in ('matched','matched_cal')
+              for p in sorted((root/'pde_transfer'/tag).glob('*_scores.csv')) for r in rows(p)]
+    if fields:
+        table(dest/'matched_fields.csv',fields)
+    series = [r for p in sorted((root/'real_refine'/'matched').glob('*/scores.csv')) for r in rows(p)]
+    if series:
+        table(dest/'matched_series.csv',series)
     transfer = [r for p in sorted((root/'soft_transfer').glob('*.csv')) for r in rows(p)]
     if transfer:
         table(dest/'soft_transfer.csv',transfer)
@@ -88,14 +147,15 @@ def supplementary(root,dest):
     if modes:
         table(dest/'partition.csv',modes)
     choices = []
-    groups = ('unified*','check[0-9]*','fine[0-9]*','probe[0-9]*')
+    groups = ('unified*','check[0-9]*','fine[0-9]*','probe[0-9]*','matched*','cross[0-9]*')
     logs = [p for pat in groups for p in root.glob(pat+'/choices_*.csv')]
     for file in sorted(logs):
         tag = file.parent.name
         trials = rows(file)
         name = trials[-1]['name']
         row = dict(tag=tag,**trials[-1])
-        if row['decision']=='accepted' and (file.parent/f'{name}_128_0.5.csv').exists():
+        if (row['decision']=='accepted' and (file.parent/f'{name}_128_0.5.csv').exists()
+                and (file.parent/f'disk_{name}_256_0.5.csv').exists()):
             geom, = rows(file.parent/f'{name}_128_0.5.csv')
             row.update(output=geom['blend'])
             row.update({k:geom[k] for k in ('hard','hard_max','support_max','seam_edges','seam_overlap',
@@ -138,7 +198,10 @@ def supplementary(root,dest):
     if comparisons:
         table(dest/'local_split.csv',comparisons)
     risk = []
-    for file in sorted(root.glob('risk*/r[01]/audit_*.csv')):
+    files = list(root.glob('risk*/r[01]/audit_*.csv')) + list(root.glob('replay*/audit_*.csv'))
+    extensions = []
+    files += list(root.glob('extend*/n*/audit_*.csv'))
+    for file in sorted(files):
         checks = rows(file)
         name = checks[0]['name']
         record = {k:checks[0][k] for k in ('name','tag','source','strength')}
@@ -146,7 +209,7 @@ def supplementary(root,dest):
                       train_max=max(float(r['max_error']) for r in checks if r['max_error']),
                       secant=max(float(r['max_secant']) for r in checks if r['max_secant']))
         if name=='lorenz':
-            flow = file.parent.parent/'flow.csv'
+            flow = (file.parent if record['tag'].startswith('replay') else file.parent.parent)/'flow.csv'
             if flow.exists():
                 vals = [r for r in rows(flow) if r['tag']==record['tag']]
                 record.update({k:vals[0][k] for k in ('soft','hard','soft_w1','hard_w1')})
@@ -162,9 +225,11 @@ def supplementary(root,dest):
             disk = file.parent/f'disk_{name}_256_0.5.csv'
             if disk.exists():
                 record['pl_passed'] = sum(int(r['pl_pass']) for r in rows(disk))
-        risk.append(record)
+        (extensions if record['tag'].startswith('extend') else risk).append(record)
     if risk:
         table(dest/'risk.csv',risk)
+    if extensions:
+        table(dest/'extension.csv',extensions)
 
 
 def gather(root,dest,replicates,feature_controls=False):
@@ -221,7 +286,7 @@ def gather(root,dest,replicates,feature_controls=False):
     table(dest/'field_probe.csv',rows(root/'field_probe.csv'))
     bounds,radial,inverse,edges = [],[],[],[]
     repeated = [f'{p}{s}' for p in ('mdft','edft') for s in (1,2,3)]
-    extra = sorted(f.name for pat in ('unified*','fine[0-9]*','check[0-9]*','probe[0-9]*')
+    extra = sorted(f.name for pat in ('unified*','fine[0-9]*','check[0-9]*','probe[0-9]*','matched*')
                    for f in root.glob(pat) if f.is_dir())
     for tag in ['cvel']+(repeated if replicates else [])+extra:
         edge = root/tag/'strip_edge_mobius_128_0.5.csv'

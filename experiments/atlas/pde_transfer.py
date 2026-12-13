@@ -150,9 +150,9 @@ def fit(net, x, ts, adj, cfg, teacher=None, refine=False):
         scores = moe.gate(h)
         g,ng = scores.softmax(1),moe.gate(hn).softmax(1)
         route = -(scores.log_softmax(1)*goal[ids]).sum(1).mean()
-        mix_h = (f[:2*b]*g[...,None]).sum(1)
-        y,soft,den = base.decode(torch.cat((f.flatten(0,1),mix_h,hn))).split([3*b*k,2*b,b])
+        y,den = base.decode(torch.cat((f.flatten(0,1),hn))).split([3*b*k,b])
         y = y.unflatten(0,(3*b,k))
+        soft = (y[:2*b]*g[...,None]).sum(1)
         w = wgt[ids]
         err = y[:2*b]-x[ids,None]
         clean = (err.square().sum(-1)*w).sum(1).mean()/scale

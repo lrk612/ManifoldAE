@@ -8,6 +8,7 @@ from torch.nn import functional as F
 
 from pilot import ROOT, OUT, SYSTEMS, prepare, load, save_state, neighbors, smooth
 from learn import experts
+from core.model import decode_soft
 from optimization import optimize
 from pde_transfer import (pde, SYSTEMS as FIELDS, even, evaluate, encode,
                           SpatialMoEBottleneckNet, MoE_BottleneckNet)
@@ -74,7 +75,7 @@ def fit(net,x,ts,cfg):
         clean = ((y-p[:,None]).square().sum(-1)*w).sum(1).mean()/norm
         score = moe.gate(h[:n])
         route = -(score.log_softmax(1)*goal[i]).sum(1).mean()
-        soft = base.decode((f[:n]*score.softmax(1)[...,None]).sum(1))
+        soft = (y*score.softmax(1)[...,None]).sum(1)
         mix = (soft-p).square().sum(1).mean()/norm
         # Keep the previous denoiser on an independent draw.
         t = .01+.98*torch.rand((n,1),device=x.device)
@@ -84,7 +85,8 @@ def fit(net,x,ts,cfg):
             feat = model.autoencoder.encode(xt,t)
             h_all,_ = experts(model.moe,feat)
             probs = model.moe.gate(feat).softmax(1)
-            return model.autoencoder.decode(torch.where(t>=ts,(probs[...,None]*h_all).sum(1),feat))
+            routed = decode_soft(model.autoencoder.decode,h_all,probs)
+            return torch.where(t>=ts,routed,model.autoencoder.decode(feat))
         noise = ((denoise(net)-denoise(teacher))/(1-t)).square().sum(1).mean()/norm
         loss = clean+.5*mix+.004*route+.0001*noise+cfg.tangent*tangent
         loss.backward()

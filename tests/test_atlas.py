@@ -29,7 +29,11 @@ with patch.object(sys, 'path', [str(ATLAS), *sys.path]):
     from partition import weights, FeatureMix, Partition
     from sparse import power
     from agreement import fit as fit_agreement
-    from risk_fit import fit as fit_risk
+    from risk_fit import fit as fit_risk, conflicts
+    from reroute import compatible, exclude_invalid
+    from fixed_switches import compare as compare_switches
+    from metric_floor import bound as scalar_bound
+    from graph_limit import limits as graph_limits
     from local_split import search
     from report import label_mixtures
     from soft_transfer import inspect as inspect_soft
@@ -246,6 +250,68 @@ class ModelTests(unittest.TestCase):
         self.assertTrue(any(k.startswith('moe.experts.') for k in changed))
         self.assertTrue(any(k.startswith('autoencoder.decoder.') for k in changed))
         self.assertTrue(all(k.startswith(('moe.experts.','autoencoder.decoder.')) for k in changed))
+
+    def test_replay_detects_a_fold_with_small_pointwise_error(self):
+        from types import SimpleNamespace
+        x = torch.tensor([[0.],[.01],[.5],[1.]])
+        support = torch.ones(4,1,dtype=torch.bool)
+        model = SimpleNamespace(autoencoder=SimpleNamespace(decode=lambda y:y),
+                                moe=SimpleNamespace(experts=[lambda h:(h,h)]))
+        args = (support,torch.tensor(1.),4)
+        self.assertEqual(len(conflicts(model,x,x,*args)),0)
+        h = x.clone()
+        h[:2] = h[:2].flip(0)
+        actual = conflicts(model,x,h,*args)
+        self.assertEqual(set(map(tuple,actual.tolist())),{(0,1,0),(1,0,0)})
+        support[0] = False
+        self.assertEqual(len(conflicts(model,x,h,*args)),0)
+
+    def test_scalar_bound_deduplicates_and_preserves_short_distances(self):
+        x = np.array([0.,0.,1.,2.,5.])*1.e-12
+        result = scalar_bound(np.abs(x[:,None]-x))
+        self.assertEqual(result['distinct'],4)
+        self.assertAlmostEqual(result['lower'],.2)
+
+    def test_graph_floor_matches_exhaustive_assignments(self):
+        from itertools import product
+        error = torch.tensor([[.02,.3],[.01,.02],[.2,.03],[.01,.02]])
+        a,b = torch.tensor([[0,1,2],[1,2,3]])
+        r = graph_limits(error,error.argmin(1),(a,b))
+        self.assertEqual((r['no_expert'],r['no_common']),(0,1))
+        values = []
+        for labels in product(range(2),repeat=len(error)):
+            k = torch.tensor(labels)
+            values.append(max(float(error[i,k[j]].max()) for i in (a,b) for j in (a,b)))
+        self.assertEqual(r['graph_floor'],min(values))
+        error[0,0] = float('nan')
+        with self.assertRaises(ValueError):
+            graph_limits(error,torch.zeros(4,dtype=torch.long),(a,b))
+
+    def test_connected_targets_reject_conflicts_and_islands(self):
+        x = np.arange(100)[:,None]/100
+        e = np.zeros((len(x),1,1))
+        e[10],e[11] = .02,-.02
+        e[70:90] = .1
+        mask = compatible(x,e,np.zeros(len(x),int),nn=4).ravel()
+        # Removing the conflicting pair also disconnects the first ten points.
+        np.testing.assert_array_equal(np.flatnonzero(mask),np.arange(12,70))
+
+    def test_keep_old_and_new_switches_separate(self):
+        x = torch.tensor([[[0.,.2],[0.,.2],[0.,0.]],[[0.,0.],[0.,0.],[0.,0.]]])
+        a = torch.nn.functional.one_hot(torch.tensor([[0,1,1],[0,0,0]]),2)
+        b = torch.nn.functional.one_hot(torch.tensor([[0,0,1],[0,0,0]]),2)
+        result = compare_switches(x,a,b)
+        self.assertEqual((result['fixed'],result['removed_ok'],result['added']),(1,1,1))
+        self.assertEqual((result['both'],result['rescued'],result['damaged']),(0,1,0))
+
+    def test_support_includes_runners_up(self):
+        scores = torch.tensor([[1.,.9],[1.,.5],[1.,.9],[1.,.9]],requires_grad=True)
+        ok = torch.tensor([[True,False],[True,False],[True,True],[False,False]])
+        loss = exclude_invalid(scores,ok)
+        self.assertAlmostEqual(loss.item(),.1)
+        loss.backward()
+        torch.testing.assert_close(scores.grad[0],torch.tensor([-.25,.25]))
+        torch.testing.assert_close(scores.grad[1:],torch.zeros(3,2))
 
     def test_equal_count_cover_and_selected_centers(self):
         t = np.linspace(0,2*np.pi,96,endpoint=False)

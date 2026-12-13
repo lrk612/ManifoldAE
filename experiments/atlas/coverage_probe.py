@@ -79,7 +79,7 @@ def checkpoint(path):
     return torch.load(path,map_location='cpu',weights_only=True)
 
 
-def fields(name,cfg):
+def fields(name,cfg,tags=('v7','uniform','aligned')):
     pde.RAW = cfg.source/'data/raw'
     data = pde.load_data(name)
     d = SYSTEMS[name][0]
@@ -92,7 +92,7 @@ def fields(name,cfg):
         train = even(data['train'].flatten(0,1),2048).to(cfg.device)
         ref = (train-train.mean(0)).square().mean().sqrt()
     models = {}
-    for tag in ('v7','uniform','aligned'):
+    for tag in tags:
         if name=='ks':
             net = MoE_BottleneckNet(width,64,intrinsic_dim=d,n_experts=2*d)
         else:

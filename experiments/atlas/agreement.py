@@ -49,7 +49,7 @@ def fit(net,x,ts,cfg):
         err = y-x[ids,None]
         clean = (err.square().sum(-1)*mask[ids]).sum(1).mean()/scale
         w = scores[ids].softmax(1)
-        mixed = base.decode((f[:3*size]*w[...,None]).sum(1))
+        mixed = (y*w[...,None]).sum(1)
         soft = (mixed-x[ids]).square().sum(-1).mean()/scale
         # Measure agreement in observation space for two decodings of the same point.
         r,s,_ = err.chunk(3)

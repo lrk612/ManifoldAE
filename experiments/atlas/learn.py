@@ -107,7 +107,7 @@ def train(name,cfg,*,data_seed=1,log_root=ROOT/'log',anchors=None):
         a,b = err.chunk(2)
         delta = (x[i]-x[j]).square().sum(-1).clamp_min(.00001*scale)
         secant = (((a-b).square().sum(-1)/delta[:,None])*torch.minimum(*w.chunk(2))).sum(1).mean()
-        soft = base.decode((f[:2*size]*g[...,None]).sum(1))
+        soft = (y[:2*size]*g[...,None]).sum(1)
         mix = (soft-x[ids]).square().sum(-1).mean()/scale
         # Keep noisy predictions close to the Phase 1 conditional mean.
         teacher_y = teacher(xt,t)

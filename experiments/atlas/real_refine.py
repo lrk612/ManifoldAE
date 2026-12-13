@@ -105,15 +105,15 @@ def fit(model, teacher, x, draws, ts, cfg):
         route = F.kl_div((score/2).log_softmax(1),(original/2).softmax(1),
                          reduction='batchmean')*4
         features,_ = experts(moe,h)
-        soft_h = (features*p[...,None]).sum(1)
-        # Decode only the selected experts, their soft mixture and adjacent charts.
-        primary = features[ids,score[:2*b].argmax(1)]
-        adjacent = features[b+row,other]
-        y,soft,alt = base.decode(torch.cat((primary,soft_h[:2*b],adjacent))).split([2*b,2*b,b])
-        clean = .5*((y-pts).square().mean()+(soft-pts).square().mean())/scale
+        # Reuse the decoded branches for clean reconstruction and late-time distillation.
+        decoded = base.decode(features.flatten(0,1)).unflatten(0,p.shape)
+        soft = (decoded*p[...,None]).sum(1)
+        y = decoded[ids,score[:2*b].argmax(1)]
+        alt = decoded[b+row,other]
+        clean = .5*((y-pts).square().mean()+(soft[:2*b]-pts).square().mean())/scale
         # The own/adjacent pairing is defined by the unmodified gate, even if
         # the trained gate moves across this boundary.
-        own = base.decode(features[b+row,owner[ends]])
+        own = decoded[b+row,owner[ends]]
         primary_error = own-x[ends]
         alt_error = alt-x[ends]
         overlap = (w*alt_error.square().mean(1)).mean()/scale
@@ -126,8 +126,9 @@ def fit(model, teacher, x, draws, ts, cfg):
         old,_ = experts(teacher.moe,hn)
         g = original[-b:].softmax(1)
         selected = g.argmax(1)
-        target = base.decode(torch.cat(((old*g[...,None]).sum(1),old[row,selected])))
-        predicted = base.decode(torch.cat((soft_h[-b:],features[2*b+row,selected])))
+        old_y = base.decode(old.flatten(0,1)).unflatten(0,g.shape)
+        target = torch.cat(((old_y*g[...,None]).sum(1),old_y[row,selected]))
+        predicted = torch.cat((soft[-b:],decoded[2*b+row,selected]))
         distill = ((predicted-target)/(1-t).repeat(2,1)).square().mean()/scale
         loss = clean+.2*overlap+.005*secant+.02*route+.002*distill
         loss.backward()

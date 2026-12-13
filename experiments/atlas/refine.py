@@ -95,7 +95,7 @@ def refine(name,cfg,*,data_seed=1,log_root=ROOT/'log'):
         a,b = err.chunk(2)
         delta = (x[i]-x[j]).square().sum(-1).clamp_min(.00001*scale)
         secant = (((a-b).square().sum(-1)/delta[:,None])*torch.minimum(*w.chunk(2))).sum(1).mean()
-        mix = (base.decode((f[:2*size]*g[...,None]).sum(1))-x[ids]).square().sum(-1).mean()/scale
+        mix = (err*g[...,None]).sum(1).square().sum(-1).mean()/scale
         route = -(score[:2*size].log_softmax(1)*goal[ids]).sum(1).mean()
         # Check both directions, including self-inversion on single-chart interiors.
         first = logits[i].argmax(1)

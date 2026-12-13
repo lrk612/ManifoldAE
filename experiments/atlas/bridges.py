@@ -33,7 +33,9 @@ def evaluate(net,x,k=40):
     _,sigma,v = torch.linalg.svd(x-a,full_matrices=False)
     axes = v[sigma>sigma.max()*1.e-6]
     obs = (x-a)@axes.T
-    middle = midpoints(obs,anchors,d)@axes+a
+    # Thousands of small least-squares solves are much faster on CPU. Only the
+    # low-rank local coordinates move between devices, not the decoded samples.
+    middle = midpoints(obs.cpu(),anchors.cpu(),d).to(x.device)@axes+a
 
     def residual(pts):
         h = encode(net,pts)

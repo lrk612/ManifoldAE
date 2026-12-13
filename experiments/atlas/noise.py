@@ -77,7 +77,7 @@ def fit(model, adapter, x, ts, cfg):
         f,_ = experts(model.moe,h)
         g = model.moe.gate(h).softmax(1)
         y = base.decode(f.flatten(0,1)).unflatten(0,g.shape)
-        soft = base.decode((g[...,None]*f).sum(1))
+        soft = (y*g[...,None]).sum(1)
         hard_loss = ((y-target[:,None]).square().sum(-1)*g).sum(1)
         soft_loss = (soft-target).square().sum(-1)
         global_loss = (base.decode(h)-target).square().sum(-1)

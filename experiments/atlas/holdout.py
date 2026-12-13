@@ -36,7 +36,7 @@ def neighborhood(x,d,k=40):
     return (k if shared>=d+1 else 3*k),len(small),len(large),shared
 
 
-def run(name,seed,device,root,edge_aware=False,multiscale=False,attempt=0):
+def run(name,seed,device,root,edge_aware=False,multiscale=False,attempt=0,evaluate_tag=None):
     d = SYSTEMS[name][0]
     folder = root/name/'x64_z64'/f'seed{seed}'
     ds,x,truth,ts,_ = prepare(name,seed)
@@ -55,15 +55,30 @@ def run(name,seed,device,root,edge_aware=False,multiscale=False,attempt=0):
     fit_seed = seed+1000*attempt
     if attempt:
         tag = f'general/retry{seed}_{attempt}'
+    if evaluate_tag:
+        # A train_atlas run has already selected its initialization without a mesh.
+        tag = evaluate_tag
+        with (OUT/tag/f'choices_{name}.csv').open() as f:
+            chosen = list(csv.DictReader(f))[-1]
+        if int(chosen['data_seed'])!=seed or chosen['decision']!='accepted':
+            raise ValueError('The requested projection has no admitted model.')
+        fit_seed = int(chosen['seed'])
+        edge_aware = multiscale = True
+        nn,small,large,shared = (chosen[k] for k in ('nn','small','large','shared'))
     dest = OUT/tag/f'{name}.csv'
     if dest.exists():
         raise FileExistsError(dest)
     common = ['--device',device,'--seed',str(fit_seed)]
     a,b,c = [tag+'/'+item for item in ['charts','refined','calibrated']]
     mode = ['--auto','--edge-aware'] if edge_aware else ['--auto']
-    learn.train(name,learn.arguments([a,name,*mode,'--nn',str(nn),*common]),data_seed=seed,log_root=root)
-    refine.refine(name,refine.arguments([b,a,name,'--uniform','--noise','.0001',*common]),
-                  data_seed=seed,log_root=root)
+    if evaluate_tag:
+        c = tag
+        if not (OUT/c/f'{name}.pth').is_file():
+            raise FileNotFoundError('Missing admitted model.')
+    else:
+        learn.train(name,learn.arguments([a,name,*mode,'--nn',str(nn),*common]),data_seed=seed,log_root=root)
+        refine.refine(name,refine.arguments([b,a,name,'--uniform','--noise','.0001',*common]),
+                      data_seed=seed,log_root=root)
     if attempt:
         from admission import examine
         if not examine(name,b,attempt):
@@ -114,7 +129,9 @@ if __name__=='__main__':
     p.add_argument('--seed',type=int,required=True)
     p.add_argument('--edge-aware',action='store_true')
     p.add_argument('--multiscale',action='store_true')
-    p.add_argument('--retry-from',help='Audit this refined tag, retry only if training checks fail.')
+    mode=p.add_mutually_exclusive_group()
+    mode.add_argument('--retry-from',help='Audit this refined tag, retry only if training checks fail.')
+    mode.add_argument('--evaluate-tag',help='Evaluate an admitted train_atlas checkpoint without fitting.')
     p.add_argument('--device',default='cuda')
     p.add_argument('--root',type=Path,default=OUT/'general/log')
     cfg=p.parse_args()
@@ -131,4 +148,4 @@ if __name__=='__main__':
             else:
                 raise RuntimeError('No admissible model after three restarts.')
     else:
-        run(cfg.name,cfg.seed,cfg.device,cfg.root,cfg.edge_aware,cfg.multiscale)
+        run(cfg.name,cfg.seed,cfg.device,cfg.root,cfg.edge_aware,cfg.multiscale,evaluate_tag=cfg.evaluate_tag)
