@@ -14,7 +14,10 @@ def draw():
         data = {(r['name'],r['tag']):r for r in csv.DictReader(f)}
     cases = [(s,'matched12',s.title()) for s in ('circle','sphere','torus','mobius','klein')]
     cases[3] = ('mobius','matched12','Möbius')
-    cases += [('ks','matched','KS'),('lo','matched','LO'),('fhn_stable','matched','FHN'),
+    # 已保存的平面行波诊断与四核螺旋波保留各自的数据标识。
+    fhn = (('fhn', 'matched', 'FHN') if ('fhn', 'matched') in data
+           else ('fhn_stable', 'matched', 'FHN (plane wave)'))
+    cases += [('ks','matched','KS'),('lo','matched','LO'),fhn,
               ('cylinder','matched','Cylinder')]
     cases += [('lorenz',f'risk{i}/r0',f'Lorenz   K{k}') for i,k in ((3,8),(0,22),(1,23),(2,30))]
     rows = [data[s,t] for s,t,_ in cases]

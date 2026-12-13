@@ -71,7 +71,7 @@ def audit(name,x,device):
 
 if __name__=='__main__':
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('names',nargs='+',choices=('circle','lo','fhn_stable','cylinder'))
+    p.add_argument('names',nargs='+',choices=('circle','lo','fhn','cylinder'))
     p.add_argument('--source',type=Path,default=ROOT)
     p.add_argument('--device',default='cuda')
     cfg = p.parse_args()

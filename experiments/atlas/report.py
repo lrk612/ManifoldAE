@@ -277,8 +277,13 @@ def gather(root,dest,replicates,feature_controls=False):
                          ('generation',sampling)]:
         save(dest/(name+'.csv'),records)
     field = []
+    # 汇总历史输出时保留原标识，同一张表不混用两种 FHN 轨迹。
+    transfer = root/'pde_transfer'
+    fhn = 'fhn'
+    if not any(transfer.glob('*/fhn_scores.csv')) and (transfer/'uniform/fhn_stable_scores.csv').is_file():
+        fhn = 'fhn_stable'
     for tag in ['uniform','chart_cal','aligned','aligned_cal']:
-        for name in ['ks','lo','cylinder','fhn_stable']:
+        for name in ['ks','lo','cylinder',fhn]:
             path = root/'pde_transfer'/tag/f'{name}_scores.csv'
             if tag=='uniform' or path.is_file():
                 field.extend(dict(run=tag,**r) for r in rows(path))

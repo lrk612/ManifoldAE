@@ -233,16 +233,18 @@ $$
 
 ## 迁移
 
+> 当前命令 `fhn` 使用[四核螺旋波](../../data/README.md)。下文 FHN 的图表和已存 CSV 对应平面行波，保留原实验标识。四核螺旋波尚未做图册诊断。
+
 PDE 使用 4,096 帧训练观测，PCA 32 维近似建图，仍在原始场上训练与评测。维度沿用 v7，固定 $K=2d$，无 MDS 对齐。图引导训练 6,000 步，往返微调 3,000 步。带噪校准网络读取按噪声标准化的训练主成分。以下均为 v7 → 图册模型，W1 包含校准。轨迹每次切换取两个端点中较大的双专家解码差，再统计中位数。通过要求两端的两位专家都在归一化误差 0.05 内。
 
 | 系统 | K × d | Hard NRMSE | 接缝中位数 | 通过次数 / 切换次数 | Hard W1 |
 |---|---:|---:|---:|---:|---:|
 | KS | 4 × 2 | 0.01565 → 0.01605 | 0.07086 → 0.01434 | 1/4 → 5/5 | 0.3775 → 0.3544 |
 | LO | 2 × 1 | 0.14066 → 0.16244 | 0.37669 → 0.01138 | 0/11 → 0/11 | 0.3041 → 0.2365 |
-| 周期 FHN | 2 × 1 | 0.01434 → 0.00594 | 0.02678 → 0.00273 | 14/14 → 14/14 | 0.3011 → 0.2518 |
+| FHN | 2 × 1 | 0.01434 → 0.00594 | 0.02678 → 0.00273 | 14/14 → 14/14 | 0.3011 → 0.2518 |
 | Cylinder | 2 × 1 | 0.09829 → 0.01927 | 0.16595 → 0.01076 | 0/9 → 10/10 | 0.2989 → 0.2315 |
 
-LO 两位专家可以同时预测错误。训练集留一近邻、验证集到训练集、测试集到训练集的归一化均方根距离分别为 0.0144、0.0311、0.0670。训练点 40 近邻局部 PCA 的第二与第一奇异值之比中位数为 0.884，周期 FHN 为 0.0116。这提示 LO 的局部厚度与跨时间漂移需要单独检查，近邻距离不能作为神经网络重建误差下界。
+LO 两位专家可以同时预测错误。训练集留一近邻、验证集到训练集、测试集到训练集的归一化均方根距离分别为 0.0144、0.0311、0.0670。训练点 40 近邻局部 PCA 的第二与第一奇异值之比中位数为 0.884，FHN 为 0.0116。这提示 LO 的局部厚度与跨时间漂移需要单独检查，近邻距离不能作为神经网络重建误差下界。
 
 给四组 PDE 同时加入 MDS 对齐与独立去噪抽样（`aligned`），Hard NRMSE 依次为 0.02629、0.16239、0.00829、0.02420。这个组合在解析曲面上的改善没有普遍迁移到场数据。
 
@@ -304,7 +306,7 @@ $$
 |---|---:|---:|
 | KS | 0.01551 → 0.01604 | 0.37614 → 0.35455 |
 | LO | 0.14002 → 0.16243 | 0.29615 → 0.23100 |
-| 周期 FHN | 0.01432 → 0.00593 | 0.30028 → 0.22080 |
+| FHN | 0.01432 → 0.00593 | 0.30028 → 0.22080 |
 | Cylinder | 0.09828 → 0.01924 | 0.28180 → 0.19021 |
 | Ausgrid | 0.14972 → 0.14587 | 0.30039 → 0.29919 |
 | London | 0.29935 → 0.28842 | 0.71139 → 0.71052 |
@@ -360,7 +362,7 @@ Möbius 加测 8 和 13 至 15。初始化 8 在训练前被边界筛查拒绝�
 |---|---:|---:|---:|
 | KS | 0.01604 → 0.01484 | 0.35455 → 0.35401 | 5/5 |
 | LO | 0.16243 → 0.16232 | 0.23100 → 0.22780 | 0/11 |
-| 周期 FHN | 0.00593 → 0.00587 | 0.22080 → 0.21822 | 14/14 |
+| FHN | 0.00593 → 0.00587 | 0.22080 → 0.21822 | 14/14 |
 | Cylinder | 0.01924 → 0.01930 | 0.19021 → 0.22967 | 10/10 |
 
 校准本身也影响生成。KS 在校准前后的 Soft W1 为 0.17787 和 0.35401。校准同时更换了切换时间和带噪特征，单凭这组结果无法区分两个因素。
@@ -402,7 +404,7 @@ $$
 | 系统 | 512 点 | 1,024 点 | 2,048 点 | 4,096 点 | 64 点块中位数 |
 |---|---:|---:|---:|---:|---:|
 | Circle | 1.54 | 1.55 | 1.56 | 1.57 | 0.48 |
-| 周期 FHN | 1.62 | 1.63 | 1.64 | 1.65 | 0.49 |
+| FHN | 1.62 | 1.63 | 1.64 | 1.65 | 0.49 |
 | Cylinder | 2.06 | 2.48 | 3.20 | 4.46 | 1.19 |
 | LO | 5.51 | 7.88 | 11.57 | 17.29 | 2.64 |
 
@@ -433,7 +435,7 @@ $$
 
 该项乘以 $(1-\sigma_{d+1}/\sigma_d)^2$，降低切空间难以分辨的邻域的影响。两组从相同权重继续训练 2,000 步，均保留重建、门控蒸馏和带噪去噪器蒸馏。`tc` 与 `tg` 的切向项系数分别为 0 和 0.01，见[配对结果](results/tangent_fit.csv)。
 
-KS 的 Hard NRMSE 为 0.01159 和 0.01544，LO 为 0.16551 和 0.16549，周期 FHN 为 0.00503 和 0.00504，Cylinder 均约为 0.01757。Lorenz 的最差切换误差从 0.349 降到 0.223，但两组都是 1,163/1,178 次通过。单独增加该项没有稳定的跨系统收益。
+KS 的 Hard NRMSE 为 0.01159 和 0.01544，LO 为 0.16551 和 0.16549，FHN 为 0.00503 和 0.00504，Cylinder 均约为 0.01757。Lorenz 的最差切换误差从 0.349 降到 0.223，但两组都是 1,163/1,178 次通过。单独增加该项没有稳定的跨系统收益。
 
 ### 同点解码一致性
 
@@ -500,7 +502,7 @@ $$
 | Klein matched12 | 16,384 | 0 | 0 | 0 | 0.00690 | 0.01088 |
 | KS matched | 1,313 | 18 | 20 | 21 | 0.15603 | 0.15603 |
 | LO matched | 2,000 | 2,000 | 2,000 | 2,000 | 0.17872 | 0.17872 |
-| 周期 FHN matched | 1,024 | 0 | 0 | 0 | 0.00813 | 0.00813 |
+| FHN matched | 1,024 | 0 | 0 | 0 | 0.00813 | 0.00813 |
 | Cylinder matched | 100 | 0 | 0 | 0 | 0.02264 | 0.02264 |
 | Lorenz K8 | 20,000 | 280 | 595 | 1,307 | 0.07298 | 0.88213 |
 | Lorenz K22 | 20,000 | 15 | 25 | 631 | 0.09173 | 0.27042 |
@@ -626,6 +628,8 @@ K23 仅按重新编码误差路由时，3,502 条切换边全部通过，训练�
 
 ### 重新编码打分的跨系统检查
 
+FHN 的数值对应 [周期行波实验代码](https://github.com/lrk612/ManifoldAE/tree/84e95013b20a586bd783a9f5572bec10e98af4cb/experiments/atlas) 中的 `fhn_stable`，输入为 `fhn_periodic.npy`。四核螺旋波未计入本表。
+
 [固定权重对照](results/cycle_transfer.csv)在 5 个解析流形的 matched12 模型、4 个 PDE 的 matched 模型和 11 个时间序列的 matched 微调模型上切换原门控与 bounded。这里的 KS 没有额外联合训练。特征尺度用训练观测估计。时间序列按种子 20261213 分别从训练和测试划分各取最多 8,192 个样本。训练子集只用于计算尺度。测试图使用不含重复观测边的对称 40 近邻图，重建误差为训练集标准化后的整窗 RMSE。三个数据类别的边定义和误差单位不同，失败率只做组内比较。
 
 - 五个解析流形、周期 FHN 和 Cylinder 的邻域失败数均保持为零。这只验证固定图的误差条件，没有对新 Gate 重新做连续区域检查。
@@ -643,7 +647,7 @@ K23 仅按重新编码误差路由时，3,502 条切换边全部通过，训练�
 
 ```bash
 names="circle sphere torus mobius klein"
-fields="ks lo fhn_stable cylinder"
+fields="ks lo fhn cylinder"
 series="ausgrid london pedestrian solar traffic appliances etth1 ettm1 weather camel sdwpf"
 for seed in 12 8 13 14 15 16 17 18 19; do
   tag=matched$seed
@@ -684,7 +688,7 @@ done
 python pde_transfer.py matched $fields --source ../.. --refine-steps 3000 --noise .0001
 python field_noise.py matched_cal matched $fields --source ../..
 python real_refine.py matched $series --source ../..
-python metric_floor.py circle lo fhn_stable cylinder --source ../..
+python metric_floor.py circle lo fhn cylinder --source ../..
 ```
 
 ### 固定图上的诊断与训练对照
@@ -727,6 +731,7 @@ done
 python joint.py ks jointE/ks matched --source ../..
 python joint_sample.py ks jointE/ks matched --source ../..
 python cycle_gate.py ks jointE/ks matched --source ../..
+# 复现表格时，使用上文链接的周期行波版本及该版本的 fields 变量。
 python cycle_transfer.py transferE $names $fields $series --source ../..
 python joint_report.py
 python plot_cycle.py
@@ -888,7 +893,7 @@ python selection_plot.py
 PDE 与时间序列的 source 指向含对应训练数据和 v7 权重的仓库根目录。
 
 ```bash
-fields="ks lo fhn_stable cylinder"
+fields="ks lo fhn cylinder"
 python pde_transfer.py uniform $fields --source ../.. --refine-steps 3000 --noise .0001
 python pde_transfer.py aligned $fields --source ../.. --refine-steps 3000 --noise .0001 --align .05 --uniform
 python field_noise.py chart_cal uniform $fields --source ../..

@@ -114,10 +114,10 @@ def evaluate(system, data, phase1, mixture, center, scale, split_time, axes, bas
 
     sequence = (test - center) / scale
     normalized = evenly_spaced(sequence, 1000)
-    # 周期 FHN 直接从完整的留出段中抽取 192 帧。
-    truth = evenly_spaced(sequence if system == 'fhn_stable' else normalized, SAMPLES)
+    # FHN 直接从完整的留出段中抽取 192 帧。
+    truth = evenly_spaced(sequence if system == 'fhn' else normalized, SAMPLES)
     # LO 和 KS 用训练段等距取 2048 帧计算评估尺度。
-    # FHN 周期版使用全部 4096 帧。其余原始训练段本身不足 2048 帧。
+    # FHN 使用全部 4096 帧。其余原始训练段本身不足 2048 帧。
     reference_scale = data['evaluation_scale']
     if system in ('lo', 'ks'):
         reference = evenly_spaced(data['train'].flatten(0, 1), 2048).to(center.device)

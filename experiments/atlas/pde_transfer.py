@@ -1,6 +1,6 @@
 """Compare Phase 1, the saved MoE and graph-guided charts on native PDE fields.
 
-python pde_transfer.py geo lo ks fhn_stable cylinder --source /path/to/repo
+python pde_transfer.py geo lo ks fhn cylinder --source /path/to/repo
 All outputs stay in out/pde_transfer/<tag>. Reuse a tag to score saved weights.
 """
 import argparse
@@ -70,7 +70,7 @@ def seams(net, track, scale):
 def evaluate(name, label, net, tracks, scale, ts, generate):
     seq = tracks.flatten(0,1)
     test = even(seq,1000)
-    truth = even(seq if name=='fhn_stable' else test,SAMPLES)
+    truth = even(seq if name=='fhn' else test,SAMPLES)
     noise = torch.randn((SAMPLES,truth.shape[-1]),
                         generator=torch.Generator().manual_seed(20261129)).to(seq.device)
     row = dict(name=name,model=label,ts=ts)
