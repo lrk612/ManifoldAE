@@ -34,11 +34,13 @@ KS 使用公开的爆发轨迹。LO 和周期 FHN 采用五点差分，时间积
 
 ### 时间序列
 
-[数据预处理](timeseries/data.py)先在原始时间轴上取前 70% 训练、末尾 20% 测试，长度向下取整，中间部分验证。按节点、按变量分别计算训练段有效帧的均值和标准差，用于三个划分的标准化。缺测不插值，窗口不跨节点、缺口或划分边界。样本形状按时间步数 × 变量数表示。
+[数据预处理](timeseries/data.py)先在原始时间轴上取前 70% 训练、末尾 20% 测试，长度向下取整，中间部分验证。按节点、按变量分别计算训练段有效帧的均值和标准差，用于三个划分的标准化。缺测不插值，窗口不跨节点、缺口或划分边界。
 
-- **同质**（`delay`）逐通道做**延迟嵌入**（Takens 型延迟坐标）。本实验取 1 个采样间隔为延迟，将当前值和前 23 步观测组成 24 维向量 $(x_s, x_{s-1}, \ldots, x_{s-23})$。各通道共用一个 MLP。延迟坐标的构造参考 [Gilpin, *Deep reconstruction of strange attractors from time series*（NeurIPS 2020）](https://proceedings.neurips.cc/paper/2020/hash/021bbc7ee20b71134d53e20206bd6feb-Abstract.html)。
-- **异质**（`single`）取同一时刻的全部变量，直接输入 MLP。
-- **时空多节点**（`cnn`）逐节点取最近 24 步的全部变量，沿时间轴做一维卷积，各节点共享参数。
+原始数据按 $T \times N \times C$ 表示，$T$ 为时间步数，$N$ 为节点数（同质数据中每个通道视为一个节点），$C$ 为每个节点的变量数。单样本形状按时间步数 × 变量数表示。
+
+- **同质**（`delay`）原始形状为 $T \times N \times 1$，单样本形状为 $24 \times 1$。逐通道做**延迟嵌入**（Takens 型延迟坐标）。本实验取 1 个采样间隔为延迟，将当前值和前 23 步观测组成 24 维向量 $(x_s, x_{s-1}, \ldots, x_{s-23})$。各通道共用一个 MLP。延迟坐标的构造参考 [Gilpin, *Deep reconstruction of strange attractors from time series*（NeurIPS 2020）](https://proceedings.neurips.cc/paper/2020/hash/021bbc7ee20b71134d53e20206bd6feb-Abstract.html)。
+- **异质**（`single`）原始形状为 $T \times 1 \times C$，单样本形状为 $1 \times C$。取同一时刻的全部 $C$ 个变量，直接输入 MLP。
+- **时空多节点**（`cnn`）原始形状为 $T \times N \times C$，单样本形状为 $24 \times C$。逐节点取最近 24 步的全部 $C$ 个变量，沿时间轴做一维卷积，各节点共享参数。
 
 从有效训练样本中固定种子 1 无放回抽取至多 8,192 个样本，去重后用[近邻 MLE](timeseries/dimension.py)估算本征维度。按欧氏距离取近邻，保留时间邻居。对每个 $k=10,\ldots,20$ 合并各样本的对数距离比，取 11 个估计值的均值并四舍五入为 $d$，令 $K=2d$。
 
