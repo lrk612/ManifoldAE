@@ -18,7 +18,7 @@ from step_probe import distinct,probe
 from topology import _mesh,ManifoldDataset
 
 
-def run(name,tag,device,seed):
+def run(name,tag,device,seed,builder=variants):
     dest = OUT/tag/name
     dest.mkdir(parents=True,exist_ok=False)
     start = 'matched12/refine0' if seed==1 else f'cross{seed}'
@@ -29,7 +29,7 @@ def run(name,tag,device,seed):
             raise ValueError('Mismatched held-out projection.')
         ts = original.switch_time
     x = x.to(device)
-    models,log = variants(original,x)
+    models,log = builder(original,x)
     table(dest/'strength.csv',log)
     raw,basis = _mesh(name,16384 if name=='circle' else 128)[:2]
     pr = torch.as_tensor(ManifoldDataset(name,high_dim=64,seed=seed).projection_matrix,
@@ -40,7 +40,7 @@ def run(name,tag,device,seed):
     noise = torch.randn((SAMPLES,64),generator=rng).to(device)
     result = {}
     rows = []
-    for key,net,source in distinct(models):
+    for key,net,source in distinct(models,reuse=builder is variants):
         if key==source:
             diff = explicit(net,x[:128],ts)
             work = copy.deepcopy(net).cpu().double().eval()

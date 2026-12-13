@@ -55,7 +55,7 @@ def training_edges(x):
 
 
 @torch.no_grad()
-def run(name,cfg):
+def run(name,cfg,builder=None):
     dest = OUT/cfg.tag/name
     dest.mkdir(parents=True,exist_ok=False)
     tracks,scale,models = fields(name,cfg,('matched',))
@@ -69,6 +69,9 @@ def run(name,cfg):
     relative = copy.deepcopy(full)
     table(dest/'guard.csv',guard(relative,x,training_edges(x),scale))
     models = dict(base=net,step=full,relative=relative)
+    if builder is not None:
+        models,log = builder(relative,x)
+        table(dest/'fit.csv',log)
     seq,edges = trajectory(tracks)
     edges = tuple(i.to(seq.device) for i in edges)
     test = even(seq,1000)
@@ -89,6 +92,7 @@ def run(name,cfg):
         print(name,key,row['hard_nrmse'],row['soft_nrmse'],row['bad'],flush=True)
         rows.append(row)
     table(dest/'scores.csv',rows)
+    return models,x,seq,scale
 
 
 if __name__=='__main__':

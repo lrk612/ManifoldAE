@@ -61,13 +61,13 @@ def probe(net,x,basis):
                 smallest_ratio=float((lo/hi.clamp_min(1.e-16)).min()),near_zero=int((lo<=1.e-8).sum()))
 
 
-def distinct(models):
+def distinct(models,reuse=True):
     """A screened model with all unit strengths equals the unscaled update."""
     cache = {}
     for k,net in models.items():
         key = tuple((getattr(e.encoder,'strength',None),getattr(e.encoder,'policy',None))
                     for e in net.moe.experts)
-        yield k,net,cache.setdefault(key,k)
+        yield k,net,cache.setdefault(key,k) if reuse else k
 
 
 def run(cfg,builder=variants):
@@ -81,7 +81,7 @@ def run(cfg,builder=variants):
     for split,tracks in splits(cfg,ds):
         for mode,q,b in directions(tracks.cpu()):
             result = {}
-            for tag,model,source in distinct(models):
+            for tag,model,source in distinct(models,reuse=builder is variants):
                 if tag==source:
                     result[tag] = probe(model,q.to(x.device),b.to(x.device))
                 row = result[source]
