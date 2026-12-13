@@ -107,13 +107,6 @@ class MoE_AE(nn.Module):
 
         self.gate = ManifoldRouter(bottleneck_dim, n_experts)
 
-    def compute_gate_loss(self, gate_weights):
-        # 负的整体熵鼓励均衡，逐样本熵鼓励明确的路由。
-        mean_usage = gate_weights.mean(dim=0)
-        balance = torch.sum(mean_usage * torch.log(mean_usage + 1e-8))
-        sharpness = -torch.sum(gate_weights * torch.log(gate_weights + 1e-8), dim=-1).mean()
-        return balance, sharpness
-
     def expert_outputs(self, h):
         outputs = torch.stack([expert(h)[0] for expert in self.experts], dim=1)
         return outputs, self.gate(h).softmax(dim=-1)

@@ -9,6 +9,7 @@ from scipy.spatial.distance import cdist
 import torch
 
 from core import phase1, phase2
+from core.routing import fixed_routes, report_routes
 from .latent_atlas import save_latent_atlas
 from .plots import display_coordinates, plot_results, plot_trajectories
 
@@ -91,13 +92,16 @@ def reconstruction_scores(dataset, train, base, model):
 
 def evaluate(folder, dataset, high, low, base, model, noise, ts, tc):
     """Use identical starting noise and the same Phase 2 weights for soft and Top1."""
-    plot_spectra(folder, base, high)
     soft = folder / "MoE"
     hard = folder / "MoE_hard"
+    soft.mkdir(parents=True, exist_ok=True)
     hard.mkdir(exist_ok=True)
+    plot_spectra(folder, base, high)
+    report_routes(dataset.system, 'fixed', fixed_routes(model, high, ts))
     save_latent_atlas(soft / "latent_atlas.png", model, dataset, low)
     for name in ("latent_atlas.png", "model.pth", "loss.png"):
-        shutil.copy2(soft / name, hard / name)
+        if (soft / name).is_file():
+            shutil.copy2(soft / name, hard / name)
     kwargs = dict(num_samples=len(noise), steps=100, save_trajectory=True)
     for label, output in (("Phase1", folder), ("Soft", soft), ("Top1", hard)):
         if output == folder:
@@ -108,6 +112,7 @@ def evaluate(folder, dataset, high, low, base, model, noise, ts, tc):
                                                     t_speciation=ts, hard=output == hard, **kwargs)
         native = plot_results(output, low, samples, dataset)
         if gates:
+            report_routes(dataset.system, label.lower(), np.asarray(gates).argmax(-1))
             plot_gates(output, native, gates)
         np.savez(output / "sampled.npz", gt_high=high.numpy(), gt_low=low.numpy(),
                  sampled_high=samples.cpu().numpy(), sampled_low=native)

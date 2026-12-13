@@ -5,6 +5,7 @@ import numpy as np
 import torch
 
 from core.model import decode_soft
+from core.routing import fixed_routes, report_routes
 from pde.evaluate import SAMPLES, generation_distance, reconstruct, sample
 from .plots import plot_gates, plot_reconstruction, plot_samples, plot_trace
 
@@ -12,23 +13,30 @@ from .plots import plot_gates, plot_reconstruction, plot_samples, plot_trace
 MODES = ('phase1', 'soft', 'top1')
 
 
-def decode(x, base, model):
+def decode(x, base, model, *, decoder=None):
     """共享一次编码和专家前向，返回全局、软路由、硬路由重建和原始门控概率。"""
     t = x.new_full((len(x), 1), .99)
     h = base.encode(t * x, t)
     features, gate = model.moe.expert_outputs(h)
-    soft = decode_soft(base.decode, features, gate)
+    decoder = base.decode if decoder is None else decoder
+    soft = decode_soft(decoder, features, gate)
     hard = features[torch.arange(len(x), device=x.device), gate.argmax(1)]
-    return torch.stack([base.decode(h), soft, base.decode(hard)]), gate
+    return torch.stack([decoder(h), soft, decoder(hard)]), gate
 
 
 def _measure(ds, base, model, device):
     # 窗口按当前、上一时刻、更早时刻排列。每个测试窗口只贡献一个当前值。
     n = 0
     error = torch.zeros((3, ds.width), dtype=torch.float64, device=device)
-    batch_size = 8192 if ds.name == 'camel' else 2048
-    for _, x in ds.stream(ds.test, batch_size):
-        y, _ = decode(x, base, model)
+    # CAMELSH 超过一亿个测试窗口。复用冻结解码器的矩阵实现，定期核对原始卷积。
+    fast = base.folded_decode() if ds.name == 'camel' else None
+    batch_size = 4096 if fast is not None else 2048
+    for step, (_, x) in enumerate(ds.stream(ds.test, batch_size)):
+        if fast is not None and step % 2500 == 0:
+            ref, _ = decode(x[:512], base, model)
+            check, _ = decode(x[:512], base, model, decoder=fast)
+            torch.testing.assert_close(check, ref, atol=5e-5, rtol=5e-5)
+        y, _ = decode(x, base, model, decoder=fast)
         error += (y - x).square().sum(1, dtype=torch.float64)
         n += len(x)
     if n != len(ds.test):
@@ -55,6 +63,7 @@ def evaluate(ds, base, model, ts, mean, axes, folder, output):
     ranks = torch.linspace(0, n - 1, SAMPLES, device=device, dtype=precision).long()
     truth = ds.from_ranks(ds.test, ranks.cpu().numpy())
     noise = torch.randn(truth.shape, generator=torch.Generator().manual_seed(20261129)).to(device)
+    report_routes(ds.name, 'fixed', fixed_routes(model, truth, ts))
 
     # 确认共享前向与逐模式推理一致。
     probe, _ = decode(truth, base, model)
@@ -71,7 +80,11 @@ def evaluate(ds, base, model, ts, mean, axes, folder, output):
     reference, series = truth.cpu().numpy(), series.cpu().numpy()
     projected = (series - mean) @ axes
     for j, (mode, path) in enumerate(zip(MODES, paths)):
-        gen, frames = sample(base if j == 0 else model, noise, None if j == 0 else ts, j == 2)
+        routes = []
+        gen, frames = sample(base if j == 0 else model, noise, None if j == 0 else ts,
+                             j == 2, routes=routes)
+        if routes:
+            report_routes(ds.name, mode, routes)
         w = generation_distance(truth, gen)
         print(f'SCORE {ds.name} {mode} W1={w:.7f} full={full[j]:.7f} end={end[j]:.7f}', flush=True)
         generated = gen.cpu().numpy()

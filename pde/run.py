@@ -2,10 +2,10 @@
 
 import torch
 
-from core.run import parse_args, fit_or_load, save_state, check_backbone
+from core.run import parse_args, fit_or_load, save_state, check_backbone, phase2_paths
 from core.model import BottleneckNet, MoE_BottleneckNet
 from core.phase1 import train as train_diffusion
-from core.phase2 import train as train_moe
+from core.phase2 import LOSS_LABELS, train as train_moe
 from data.pde import load_data
 from .conv_backbone import SpatialBottleneckNet, SpatialMoEBottleneckNet
 
@@ -42,8 +42,8 @@ def main():
     dimension = args.dimension
     experts = dimension * 2
     base = args.log_root / args.system / f'x{features}_z{HIDDEN}' / f'seed{args.seed}'
-    run = base / 'shared_t'
-    output = run / f'K{experts}D{dimension}'
+    weights, run = phase2_paths(base, args.stage)
+    config = f'K{experts}D{dimension}'
     base.mkdir(parents=True, exist_ok=True)
 
     # 仅使用训练帧估计均值与尺度。
@@ -101,12 +101,12 @@ def main():
         return
     print('Phase 2', flush=True)
     phase2.autoencoder.load_state_dict(phase1.state_dict())
-    fit_or_load(phase2, output / 'MoE', fit_phase2 if args.stage in ('all', 'phase2') else None,
-                ('Diffusion', 'Balance', 'Sharpness'))
+    fit_or_load(phase2, weights / config / 'MoE', fit_phase2 if args.stage in ('all', 'phase2') else None,
+                LOSS_LABELS)
     check_backbone(phase1, phase2)
-    if args.stage in ('all', 'test'):
+    if args.stage in ('all', 'test', 'test-master'):
         from .evaluate import evaluate
-        evaluate(args.system, data, phase1.eval(), phase2.eval(), center, scale, ts, axes, run, output)
+        evaluate(args.system, data, phase1.eval(), phase2.eval(), center, scale, ts, axes, run, run / config)
 
 
 if __name__ == '__main__':

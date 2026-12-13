@@ -11,6 +11,7 @@ from scipy.spatial.distance import cdist
 import torch
 
 from core.phase2 import sampling_prediction
+from core.routing import fixed_routes, report_routes
 from .plots import plot_field, plot_gate, plot_gate_atlas, vorticity
 
 
@@ -18,15 +19,19 @@ SAMPLES = 192
 
 
 @torch.no_grad()
-def sample(model, noise, split_time=None, hard=False):
+def sample(model, noise, split_time=None, hard=False, *, routes=None):
     points = noise.clone()
     times = torch.linspace(.01, .99, 100, device=points.device)
     interval = times[1] - times[0]
     frames = []
     for index, time in enumerate(times):
         condition = time.expand(len(points), 1)
-        prediction = model(points, condition) if split_time is None else sampling_prediction(
-            model, points, condition, split_time, hard=hard)[0]
+        if split_time is None:
+            prediction = model(points, condition)
+        else:
+            prediction, gate = sampling_prediction(model, points, condition, split_time, hard=hard)
+            if routes is not None and gate is not None:
+                routes.append(gate.argmax(-1))
         points = points + (prediction - points) * (interval / (1 - time))
         if index % 4 == 0 or index == len(times) - 1:
             frames.append(points[0].cpu())
@@ -126,13 +131,18 @@ def evaluate(system, data, phase1, mixture, center, scale, split_time, axes, bas
     noise = torch.randn((SAMPLES, truth.shape[-1]),
                         generator=torch.Generator().manual_seed(20261129)).to(center.device)
     print(f'Matching {len(truth)} reference fields to {len(noise)} samples.', flush=True)
+    report_routes(system, 'fixed', fixed_routes(mixture, truth, split_time))
     for label, folder, model, hard in (
         ('phase1', base, phase1, None),
         ('soft', output / 'MoE', mixture, False),
         ('top1', output / 'MoE_hard', mixture, True),
     ):
         folder.mkdir(parents=True, exist_ok=True)
-        samples, frames = sample(model, noise, split_time if hard is not None else None, bool(hard))
+        routes = []
+        samples, frames = sample(model, noise, split_time if hard is not None else None,
+                                 bool(hard), routes=routes)
+        if routes:
+            report_routes(system, label, routes)
         recovered = reconstruct(model, normalized, hard)
         nrmse = (recovered - normalized).square().mean().sqrt().item() * score_scale
         distance = generation_distance(truth, samples) * score_scale

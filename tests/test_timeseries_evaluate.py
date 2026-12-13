@@ -38,6 +38,18 @@ class TimeSeriesEvaluationTests(unittest.TestCase):
             self.assertAlmostEqual(end[i], e[:, :2].mean().sqrt().item(), places=6)
 
     @torch.no_grad()
+    def test_folded_stream(self):
+        model = MoE_BottleneckNet(48, intrinsic_dim=2, n_experts=4)
+        model.autoencoder = base = TemporalNet(2)
+        x = torch.randn(27, 48)
+        ds = SimpleNamespace(name='camel', test=x, C=2, width=48,
+                             stream=lambda test, size: enumerate(test.split(8)))
+        fast = _measure(ds, base, model, x.device)
+        ds.name = 'sdwpf'
+        ref = _measure(ds, base, model, x.device)
+        np.testing.assert_allclose(fast, ref, rtol=1e-6)
+
+    @torch.no_grad()
     def test_temporal_soft_and_top1(self):
         model = MoE_BottleneckNet(48, intrinsic_dim=2, n_experts=4)
         model.autoencoder = base = TemporalNet(2)

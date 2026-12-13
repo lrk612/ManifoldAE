@@ -13,7 +13,8 @@ import torch
 def parse_args(description, systems, log_subdir=''):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument('system', choices=systems)
-    parser.add_argument('--stage', choices=('all', 'phase1', 'phase2', 'test'), default='all')
+    parser.add_argument('--stage', choices=('all', 'phase1', 'phase2', 'test', 'test-master'),
+                        default='all', help='test-master 只读 master 权重，输出到 master_eval/')
     parser.add_argument('--phase1-epochs', type=int)
     parser.add_argument('--phase2-epochs', type=int)
     parser.add_argument('--seed', type=int, default=1)
@@ -29,6 +30,13 @@ def parse_args(description, systems, log_subdir=''):
     if min(args.phase1_epochs, args.phase2_epochs) < 1:
         parser.error('Epoch counts must be positive.')
     return args
+
+
+def phase2_paths(base, stage):
+    """返回 MoE 权重的根目录和评测目录，不覆盖 master 或报告 1 的结果。"""
+    if stage == 'test-master':
+        return base, base / 'master_eval'
+    return base / 'merged', base / 'merged'
 
 
 def save_state(path, state):

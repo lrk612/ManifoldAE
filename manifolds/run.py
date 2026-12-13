@@ -3,7 +3,7 @@
 import torch
 
 from core import phase1, phase2
-from core.run import parse_args, fit_or_load, check_backbone
+from core.run import parse_args, fit_or_load, check_backbone, phase2_paths
 from core.model import BottleneckNet, MoE_BottleneckNet
 from .datasets import ManifoldDataset
 from .lorenz import LorenzDataset
@@ -67,12 +67,11 @@ def main():
         return phase2.train(high, model, n_epochs=args.phase2_epochs, batch_size=256,
                             lr=1e-3, t_speciation=ts)
 
-    # 复用 Phase 1，隔离不同时间采样策略的 MoE 权重和评测输出。
-    folder = folder / "shared_t"
-    fit_or_load(model, folder / "MoE", fit_phase2 if args.stage in ("all", "phase2") else None,
-                ("Diffusion", "Balance", "Sharpness"))
+    weights, folder = phase2_paths(folder, args.stage)
+    fit_or_load(model, weights / "MoE", fit_phase2 if args.stage in ("all", "phase2") else None,
+                phase2.LOSS_LABELS)
     check_backbone(base, model)
-    if args.stage in ("all", "test"):
+    if args.stage in ("all", "test", "test-master"):
         from .evaluate import evaluate
         noise = torch.randn((SAMPLES, 64), generator=torch.Generator().manual_seed(EVAL_SEED))
         evaluate(folder, dataset, high, low, base.eval(), model.eval(), noise.to(args.device), ts, tc)

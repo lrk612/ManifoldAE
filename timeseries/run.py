@@ -5,7 +5,8 @@ import copy
 import torch
 
 from core.model import BottleneckNet, MoE_BottleneckNet
-from core.run import check_backbone, fit_or_load, parse_args
+from core.phase2 import LOSS_LABELS
+from core.run import check_backbone, fit_or_load, parse_args, phase2_paths
 from .data import GROUP
 from .dimension import geometry, plot_spectrum
 from .series import load_data
@@ -28,7 +29,7 @@ def main():
     print('DATA', name, group, 'TNC', (ds.T, ds.N, ds.C), 'M', ds.M, 'counts',
           len(ds.train), len(ds.val), len(ds.test), flush=True)
     folder = args.log_root / group / name / f'x{ds.width}_z64' / f'seed{args.seed}'
-    run = folder / 'shared_t'
+    weights, run = phase2_paths(folder, args.stage)
     run.mkdir(exist_ok=True, parents=True)
     d, ts, mean, axes, sample = geometry(ds, run)
     print(f'GEOM {name} d={d} K={2*d} width={ds.width} ts={ts:.6f}', flush=True)
@@ -50,17 +51,17 @@ def main():
     model = MoE_BottleneckNet(ds.width, intrinsic_dim=d, n_experts=2*d)
     model.autoencoder = copy.deepcopy(base)
     model.to(device)
-    output = run / f'K{2*d}D{d}'
+    config = f'K{2*d}D{d}'
 
     def phase2():
         return fit(ds, model, args.phase2_epochs, args.seed, ts)
 
-    fit_or_load(model, output / 'MoE', phase2 if args.stage in ('all', 'phase2') else None,
-                ('Diffusion', 'Balance', 'Sharpness'))
+    fit_or_load(model, weights / config / 'MoE', phase2 if args.stage in ('all', 'phase2') else None,
+                LOSS_LABELS)
     check_backbone(base, model)
-    if args.stage in ('test', 'all'):
+    if args.stage in ('test', 'test-master', 'all'):
         from .evaluate import evaluate
-        evaluate(ds, base, model.eval(), ts, mean, axes, run, output)
+        evaluate(ds, base, model.eval(), ts, mean, axes, run, run / config)
     print('FINISHED', name, flush=True)
 
 

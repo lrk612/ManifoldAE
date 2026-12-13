@@ -59,13 +59,13 @@ class GenerationTests(unittest.TestCase):
 
     @unittest.skipUnless(torch.cuda.is_available(), 'requires CUDA')
     def test_phase2_graph_including_partial_batch(self):
-        # 首轮正常更新，后续轮次复用图；不足整批的尾部仍然参与更新。
+        # 超过预热 32 步和调度间隔 100 步，覆盖整批和尾批两张图。
         x = torch.randn(71, 21)
 
         def fit(graph, device):
             torch.manual_seed(1)
             model = MoE_BottleneckNet(21, intrinsic_dim=3, n_experts=6).to(device)
-            history = phase2.train(x, model, n_epochs=4, batch_size=16,
+            history = phase2.train(x, model, n_epochs=21, batch_size=16,
                                    t_speciation=.25, cuda_graph=graph)
             return model.state_dict(), history
 

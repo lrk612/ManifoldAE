@@ -2,7 +2,8 @@
 
 import torch
 
-from core.phase2 import shared_time
+from core import phase2
+from .temporal import TemporalNet
 
 
 PHASE1_EPOCHS, PHASE2_EPOCHS = 2000, 1000
@@ -10,36 +11,27 @@ STEPS, BATCH = 72, 256
 
 
 def losses(model, x, ts):
-    if ts is None:
-        t = torch.rand(len(x), 1, device=x.device).clamp(.01, .99)
-    else:
-        t = shared_time(x, ts)
+    if ts is not None:
+        return phase2.losses(model, x, ts)
+    t = torch.rand(len(x), 1, device=x.device).clamp(.01, .99)
     eps = torch.randn_like(x)
     xt = t*x + (1-t)*eps
-    if ts is None:
-        v = (model(xt, t) - xt) / (1-t)
-        loss = (v - (x-eps)).square().mean()
-        return loss, loss.detach().view(1)
-
-    # 全局解码器权重冻结，但梯度仍需通过解码器传回每个专家。
-    h = model.autoencoder.encode(xt, t)
-    out, gate = model.moe.expert_outputs(h)
-    decoded = model.autoencoder.decode(out.flatten(0, 1)).view(len(x), gate.shape[1], -1)
-    v = (decoded - xt[:, None, :]) / (1-t[:, None, :])
-    error = (v - (x-eps)[:, None, :]).square().mean(-1)
-    main = (gate * error).sum(-1).mean()
-    balance, sharp = model.moe.compute_gate_loss(gate)
-    return main + .01*balance + .01*sharp, torch.stack((main, balance, sharp)).detach()
+    v = (model(xt, t) - xt) / (1-t)
+    loss = (v - (x-eps)).square().mean()
+    return loss, loss.detach().view(1)
 
 
 def fit(ds, model, epochs, seed, ts=None):
-    model.train()
-    if ts is not None:
-        model.autoencoder.requires_grad_(False).eval()
     cuda = ds.device.type == 'cuda'
+    loader = ds.batches(BATCH, seed)
+    if ts is not None:
+        ae = model.autoencoder
+        decode = ae.folded_decode() if cuda and isinstance(ae, TemporalNet) else None
+        return phase2.fit_batches(model, loader, ts, epochs, STEPS, decode=decode)
+
+    model.train()
     params = [p for p in model.parameters() if p.requires_grad]
     opt = torch.optim.Adam(params, lr=.001, capturable=cuda, fused=cuda)
-    loader = ds.batches(BATCH, seed)
     history = []
     static = torch.empty(BATCH, ds.width, device=ds.device)
 
@@ -57,7 +49,7 @@ def fit(ds, model, epochs, seed, ts=None):
         stream.wait_stream(torch.cuda.current_stream(ds.device))
     with torch.cuda.stream(stream):
         for epoch in range(epochs):
-            acc = torch.zeros(1 if ts is None else 3, device=ds.device)
+            acc = torch.zeros(1, device=ds.device)
             if cuda and epoch == 1:
                 with torch.cuda.graph(graph, stream=stream):
                     captured = step()
@@ -72,7 +64,7 @@ def fit(ds, model, epochs, seed, ts=None):
                 raise RuntimeError(f'Nonfinite loss at epoch {epoch+1}')
             history.append((acc / STEPS).tolist())
             if epoch == 0 or (epoch+1) % 100 == 0:
-                print('P1' if ts is None else 'P2', epoch+1,
+                print('P1', epoch+1,
                       *[round(v, 6) for v in history[-1]], flush=True)
     if cuda:
         torch.cuda.current_stream(ds.device).wait_stream(stream)
