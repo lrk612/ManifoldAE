@@ -109,9 +109,9 @@ def plot_spectrum(model, train, folder):
     plt.close(fig)
 
 
-def estimate(model, train, folder):
+def estimate(train, folder):
     # 展示近邻数的影响，报告 k = 10 到 20 的估计均值。
-    k = np.arange(5, 65)
+    k = np.arange(5, 41)
     curve = pooled_mle(train, k[0], k[-1])
     value = curve[(k >= 10) & (k <= 20)].mean()
     d = int(np.floor(value + .5))
@@ -124,5 +124,27 @@ def estimate(model, train, folder):
     ax.legend(frameon=False)
     fig.savefig(folder / 'id_mle.png', dpi=180)
     plt.close(fig)
-    plot_spectrum(model, train, folder)
     return d
+
+
+def geometry(ds, folder):
+    """MLE 在固定训练子样本上估计。扩散切换时间和 PCA 使用全部训练窗口。"""
+    n = len(ds.train)
+    ranks = np.random.default_rng(1).choice(n, min(n, 8192), replace=False)
+    sample = ds.from_ranks(ds.train, ranks).cpu()
+    d = estimate(sample.numpy(), folder)
+    d = max(1, min(d, 64, ds.width - 1))
+    second = torch.zeros(ds.width, ds.width, device=ds.device, dtype=torch.float64)
+    total = second.new_zeros(ds.width)
+    count = 0
+    for _, x in ds.stream(ds.train, 32768):
+        total += x.sum(0, dtype=torch.float64)
+        second += (x.T @ x).double()
+        count += len(x)
+    if count != n:
+        raise ValueError('Training stream did not cover all valid samples')
+    mean = total / n
+    cov = (second - n * mean.outer(mean)) / (n - 1)
+    values, axes = torch.linalg.eigh(cov.cpu())
+    ts = 1 / (1 + values[-1].sqrt().item())
+    return d, ts, mean.float().cpu(), axes[:, -2:].flip(1).float(), sample

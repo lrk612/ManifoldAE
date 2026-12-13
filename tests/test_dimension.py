@@ -46,8 +46,11 @@ class DimensionTests(unittest.TestCase):
             pooled_mle(x[:20])
 
     def test_timeseries_dimensions(self):
-        self.assertEqual({name: spec[0] for name, spec in SYSTEMS.items()},
-                         {'weather': 4, 'electricity': 8, 'traffic': 8})
+        self.assertEqual(set(SYSTEMS), {
+            'ausgrid', 'london', 'pedestrian', 'solar', 'traffic',
+            'appliances', 'etth1', 'ettm1', 'weather', 'camel', 'sdwpf',
+        })
+        self.assertEqual(set(SYSTEMS.values()), {(None, 2000, 1000)})
 
     def test_tail_bend(self):
         # 谱首有很大的落差，谱尾最后八个分量另有一段陡降。

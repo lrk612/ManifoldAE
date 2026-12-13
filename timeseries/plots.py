@@ -1,4 +1,4 @@
-"""Single-frame generation, reconstruction and routing on multivariate observations."""
+"""单帧与延迟窗口的生成、重建和路由可视化。"""
 
 import matplotlib
 matplotlib.use('Agg')
@@ -13,32 +13,40 @@ def _save(fig, path):
     plt.close(fig)
 
 
-def plot_samples(folder, truth, samples, frames, axes):
-    # 使用训练段拟合的同一组 PCA 轴，生成样本之间没有时间顺序。
+def plot_samples(folder, truth, samples, frames, ds):
+    # 投影已使用同一组训练集均值与 PCA 轴。生成点没有时间顺序。
     fig, panels = plt.subplots(1, 2, figsize=(8, 3.6), sharex=True, sharey=True,
                                layout='constrained')
-    for panel, values, title, color in zip(panels, (truth, samples), ('Held-out', 'Generated'),
-                                           ('#17669a', '#bd4d23')):
-        panel.scatter(*(values @ axes).T, s=10, alpha=.65, linewidths=0, color=color)
-        panel.set(title=title, xlabel='PC 1')
-        panel.grid(alpha=.18)
+    for ax, points, title, color in zip(panels, (truth, samples), ('Held-out', 'Generated'),
+                                         ('#17669a', '#bd4d23')):
+        ax.scatter(*points.T, s=12, alpha=.7, linewidths=0, color=color)
+        ax.set(title=title, xlabel='PC 1')
+        ax.grid(alpha=.18)
     panels[0].set_ylabel('PC 2')
     _save(fig, folder / 'sample.png')
 
-    # 动画只跟踪一个样本的扩散去噪过程，横轴是观测通道。
-    fig, ax = plt.subplots(figsize=(7, 3.4), layout='constrained')
-    channels = np.arange(1, frames.shape[1] + 1)
-    line, = ax.plot(channels, frames[0], color='#17669a', lw=1)
-    limit = max(1e-6, 1.05 * np.abs(frames).max())
-    ax.set(xlabel='Channel', ylabel='Standardized value', ylim=(-limit, limit))
-    ax.locator_params(axis='x', integer=True)
+    # 动画跟踪一个样本的去噪过程。单帧横轴为变量，窗口横轴为滞后步。
+    fig, ax = plt.subplots(figsize=(7, 3.5), layout='constrained')
+    if ds.M == 1:
+        series = frames[:, :, None]
+        ax.set_xlabel('Variable index')
+    else:
+        series = frames.reshape(len(frames), ds.M, ds.C)
+        ax.set_xlabel('Lag index (0 = current)')
+    lines = ax.plot(np.arange(series.shape[1]), series[0], lw=1.25)
+    limit = max(1e-6, 1.05 * np.abs(series).max())
+    ax.set(ylabel='Standardized value', ylim=(-limit, limit))
     ax.grid(alpha=.18)
+    if len(lines) > 1:
+        ax.legend(lines, [f'V{i+1}' for i in range(len(lines))], loc='upper left',
+                  bbox_to_anchor=(1, 1), fontsize=8, frameon=False)
 
     def update(index):
-        line.set_ydata(frames[index])
-        ax.set_title(f'Diffusion denoising   ·   Snapshot {index + 1} / {len(frames)}')
+        for line, values in zip(lines, series[index].T):
+            line.set_ydata(values)
+        ax.set_title(f'Diffusion denoising    {index+1} / {len(series)}')
 
-    animation = FuncAnimation(fig, update, frames=len(frames))
+    animation = FuncAnimation(fig, update, frames=len(series))
     animation.save(folder / 'trajectories.gif', writer=PillowWriter(fps=8), dpi=100)
     plt.close(fig)
 
@@ -60,43 +68,18 @@ def plot_reconstruction(folder, truth, recovered):
     _save(fig, folder / 'reconstruction.png')
 
 
-def plot_trajectory(folder, truth, recovered, axes, times, system):
-    """同一段真实时间的观测与逐帧重建，沿用训练集的 PCA 轴。"""
-    if len(times) != len(truth) or truth.shape != recovered.shape:
-        raise ValueError('Expected aligned test frames, reconstructions and timestamps.')
-    # 取第一段连续 48 小时，包含起止帧。缺测前后不连线。
-    rate = 6 if system == 'weather' else 1
-    size = 48 * rate + 1
-    bounds = np.r_[0, np.flatnonzero(np.diff(times) != 1) + 1, len(times)]
-    starts = bounds[:-1][np.diff(bounds) >= size]
-    if not len(starts):
-        raise ValueError('No continuous 48-hour test interval.')
-    window = slice(starts[0], starts[0] + size)
-    hours = (times[window] - times[starts[0]]) / rate
-    real, recon = truth[window] @ axes, recovered[window] @ axes
-
-    fig, panels = plt.subplots(2, 2, figsize=(10, 6), height_ratios=[2.6, 1],
-                               layout='constrained')
-    panels[0, 1].sharex(panels[0, 0])
-    panels[0, 1].sharey(panels[0, 0])
-    for ax, points, title in zip(panels[0], (real, recon), ('Observed', 'Reconstructed')):
-        ax.plot(*points.T, color='#354457', lw=.9, alpha=.46)
-        dots = ax.scatter(*points.T, c=hours, cmap='viridis', s=13, linewidths=0, zorder=3)
-        ax.scatter(*points[[0, -1]].T, c=[0, 48], cmap='viridis', s=55,
-                   edgecolors='black', linewidths=.9, zorder=4)
-        ax.set(title=title, xlabel='PC 1', ylabel='PC 2')
+def plot_trace(folder, real, decoded, name):
+    """原始轨迹和重建轨迹逐点对应，按相同的连续时间步着色。"""
+    n = min(len(real), 288)
+    fig, panels = plt.subplots(1, 2, sharex=True, sharey=True, figsize=(9, 4), layout='constrained')
+    for ax, points, title in zip(panels, (real, decoded), ('Observed', 'Reconstructed')):
+        ax.plot(*points[:n].T, color='#43576a', alpha=.45, lw=.7)
+        dots = ax.scatter(*points[:n].T, c=np.arange(n), s=12, cmap='viridis', linewidths=0)
+        ax.set(title=title, xlabel='PC 1')
         ax.grid(alpha=.18)
-    fig.colorbar(dots, ax=panels[0].tolist(), ticks=np.arange(0, 49, 12), label='Elapsed hours')
-
-    # 在投影轨迹交叠的位置，可按相同时间点对照两个分量。
-    for i, ax in enumerate(panels[1]):
-        ax.plot(hours, real[:, i], color='#17669a', lw=1.5, label='Observed')
-        ax.plot(hours, recon[:, i], color='#bd4d23', lw=1.1, ls='--', label='Reconstructed')
-        ax.set(xlabel='Elapsed hours', xticks=np.arange(0, 49, 6), ylabel=f'PC {i + 1}')
-        ax.margins(x=0)
-        ax.grid(alpha=.18)
-    panels[1, 0].legend(loc='lower left', bbox_to_anchor=(0, 1), ncol=2, frameon=False)
-    fig.suptitle(f'{system.capitalize()}   ·   {size} frames at {60 // rate} min intervals')
+    panels[0].set_ylabel('PC 2')
+    fig.colorbar(dots, ax=panels.tolist(), label='Elapsed samples')
+    fig.suptitle(name)
     _save(fig, folder / 'trajectory_pca.png')
 
 

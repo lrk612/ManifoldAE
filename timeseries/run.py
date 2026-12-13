@@ -1,67 +1,66 @@
-"""单帧无条件生成。各时间序列使用固定的专家配置。"""
+"""时间序列无条件生成。python -m timeseries.run <系统名> [--stage test]。"""
+
+import copy
 
 import torch
 
-from core import phase1, phase2
 from core.model import BottleneckNet, MoE_BottleneckNet
 from core.run import check_backbone, fit_or_load, parse_args
-from .data import load_data
-from .dimension import estimate
+from .data import GROUP
+from .dimension import geometry, plot_spectrum
+from .series import load_data
+from .temporal import TemporalNet
+from .train import BATCH, PHASE1_EPOCHS, PHASE2_EPOCHS, STEPS, fit
 
-
-# 每项为专家维度 d、Phase 1 轮数、Phase 2 轮数。专家数 K = 2d。
-SYSTEMS = {
-    'weather': (4, 1000, 1000),
-    'electricity': (8, 1000, 1000),
-    'traffic': (8, 1000, 1000),
-}
+# 本征维度由训练样本的 MLE 决定，两个阶段使用统一的训练预算。
+SYSTEMS = {name: (None, PHASE1_EPOCHS, PHASE2_EPOCHS) for name in GROUP}
 
 
 def main():
     args = parse_args(__doc__, SYSTEMS, log_subdir='timeseries')
     torch.set_num_threads(2)
+    device = torch.device(args.device)
+    if device.type == 'cuda':
+        torch.cuda.set_device(device.index or 0)
+    name, group = args.system, GROUP[args.system]
+    print('CONFIG', name, group, args.phase1_epochs, args.phase2_epochs, STEPS, BATCH, flush=True)
+    ds = load_data(name, device)
+    print('DATA', name, group, 'TNC', (ds.T, ds.N, ds.C), 'M', ds.M, 'counts',
+          len(ds.train), len(ds.val), len(ds.test), flush=True)
+    folder = args.log_root / group / name / f'x{ds.width}_z64' / f'seed{args.seed}'
+    folder.mkdir(exist_ok=True, parents=True)
+    d, ts, mean, axes, sample = geometry(ds, folder)
+    print(f'GEOM {name} d={d} K={2*d} width={ds.width} ts={ts:.6f}', flush=True)
+
     torch.manual_seed(args.seed)
-    train, valid, test, times = load_data(args.system, return_times=True)
-    points = torch.from_numpy(train)
-    width = points.shape[1]
-    folder = args.log_root / args.system / f'x{width}_z64' / f'seed{args.seed}'
-    print(f'{args.system} train={train.shape} valid={valid.shape} test={test.shape} '
-          f'seed={args.seed} epochs={args.phase1_epochs}+{args.phase2_epochs}', flush=True)
-    base = BottleneckNet(width).to(args.device)
+    base = (TemporalNet(ds.C) if group == 'cnn' else BottleneckNet(ds.width)).to(device)
 
-    def fit_phase1():
-        return phase1.train(points, base, n_epochs=args.phase1_epochs, batch_size=256)
+    def phase1():
+        return fit(ds, base, args.phase1_epochs, args.seed)
 
-    fit_or_load(base, folder, fit_phase1 if args.stage in ('all', 'phase1') else None, ('v-loss',))
+    fit_or_load(base, folder, phase1 if args.stage in ('all', 'phase1') else None, ('v-loss',))
     base.eval()
-    d = args.dimension
     if args.stage in ('phase1', 'all'):
-        # MLE 和噪声谱只用于测维，训练与测试均使用上表中的 d。
-        estimate(base, points, folder)
+        plot_spectrum(base, sample, folder)
     if args.stage == 'phase1':
         return
 
-    # 单帧各通道已按训练集标准化，协方差用来确定切换时间和绘图坐标。
-    eigenvalues, vectors = torch.linalg.eigh(points.T @ points / (len(points) - 1))
-    axes = vectors[:, -2:].flip(1)
-    ts = 1 / (1 + eigenvalues[-1].sqrt().item())
     torch.manual_seed(args.seed)
-    model = MoE_BottleneckNet(width, intrinsic_dim=d, n_experts=2*d).to(args.device)
-    model.autoencoder.load_state_dict(base.state_dict())
+    model = MoE_BottleneckNet(ds.width, intrinsic_dim=d, n_experts=2*d)
+    model.autoencoder = copy.deepcopy(base)
+    model.to(device)
     output = folder / f'K{2*d}D{d}'
-    print(f'K={2*d} d={d} t_speciation={ts:.8g}', flush=True)
 
-    def fit_phase2():
-        return phase2.train(points, model, n_epochs=args.phase2_epochs, batch_size=256,
-                            t_speciation=ts, cuda_graph=True)
+    def phase2():
+        return fit(ds, model, args.phase2_epochs, args.seed, ts)
 
-    fit_or_load(model, output / 'MoE', fit_phase2 if args.stage in ('all', 'phase2') else None,
+    fit_or_load(model, output / 'MoE', phase2 if args.stage in ('all', 'phase2') else None,
                 ('Diffusion', 'Balance', 'Sharpness'))
     check_backbone(base, model)
-    if args.stage in ('all', 'test'):
+    if args.stage in ('test', 'all'):
         from .evaluate import evaluate
-        evaluate(args.system, torch.from_numpy(test).to(args.device), times, base, model.eval(),
-                 ts, axes, folder, output)
+        evaluate(ds, base, model.eval(), ts, mean, axes, folder, output)
+    print('FINISHED', name, flush=True)
 
 
 if __name__ == '__main__':

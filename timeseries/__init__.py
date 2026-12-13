@@ -1,1 +1,1 @@
-"""Single-frame observations from multivariate time series."""
+"""时间序列的单帧和延迟窗口无条件生成。"""
