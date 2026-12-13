@@ -846,6 +846,90 @@ normal 在四种配置上都比 bridge 减少了两类留出点对违规。输�
 
 LO 测试段内部可以用二维仿射平面较好拟合，训练平面投影到测试段的误差明显更高。训练末段更接近测试段，训练子空间外的均值漂移只有 0.0080。结果支持随时间变化的场形状是迁移困难的一个来源。KS 和 Cylinder 没有同样强的差异。以上诊断不决定本征维度，也不把测试段拟合结果用于模型训练。
 
+### 用训练近邻补充割线方向
+
+KS 主轨迹后 2,626 帧与训练集之间有两对残差割线比 $\rho\ge 1$。两对都由同一专家负责，训练端来自额外微扰样本，另一端在验证段。两个点各自都能重建，但重建前后的差向量近乎垂直。这个现象提示，沿轨迹方向见过很多近邻，横向的变化仍可能缺少约束。
+
+固定编码器、门控和候选域。在每个专家的候选域内，取训练点 $x_i$ 的 8 个近邻。令 $x_j,x_l$ 为其中两个，考察线段上的垂足
+
+$$
+t=\frac{(x_i-x_j)^\top(x_l-x_j)}{\|x_l-x_j\|^2},\qquad
+p=x_j+t(x_l-x_j).
+$$
+
+仅保留 $0<t<1$ 的非退化线段。锚点到垂足的距离至少为两个端点到锚点较短距离的 20%，且不低于训练均方根半径的万分之一，避免在几乎共线的点间放大数值误差。垂足与中点都要落在同一专家的候选域内。两组用相同三元组，对照取 $p=(x_j+x_l)/2$。只在这些方向上约束同一专家的残差变化，不对插值点加单点重建项。每个锚点和专家组合找最差方向，再取全体最差 32 项组成 $B$，每 100 步更新。
+
+$$
+L_{\rm extra}=\frac{2(0.05)^2}{|B|}\sum_{(i,p,k)\in B}
+  \left[\max\left(0,\frac{\|r_k(x_i)-r_k(p)\|^2}{\|x_i-p\|^2}-0.9^2\right)\right]^2 .
+$$
+
+[三组对照](results/chords.csv)从同一 grow 权重开始，均训练 5,000 步。原方法为 normal 加 clean 输出层投影，另外两组只增加这一项，再做相同投影。三组处理相同的真实训练样本，Soft 仍然先逐专家解码再加权。垂足可以落在真实流形之外。这里只验证它提供的方向是否有用。$\rho\ge1$ 表示未通过单射的充分条件，所有检查中均未发现坐标距离比小于等于 $10^{-10}$ 的点对。
+
+![KS 微扰短轨迹的逐帧诊断和 Lorenz 两批留出测试](results/chords.png)
+
+#### KS 的主轨迹与微扰轨迹
+
+微调种子 1 至 5 共用同一组初始图和同一组评测数据。表内为五次均值。主轨迹后段包含验证段和测试段。前述两对点曾用于分析问题，因此单独检查数据文件中没有参加训练的微扰轨迹。按照数据入口的起点索引与积分时长，选取起点和完整 1.5 时间单位都在测试时间段内的 428 条记录，每条有 21 帧，间隔 0.05。各条轨迹的起点来自同一主轨迹，不能按 428 次独立实验解释。
+
+| 评测帧 | 约束 | 留出内部违规对 | 训练与留出违规对 | 邻域失败帧 | 切换双侧通过 | Hard NRMSE |
+|---|---|---:|---:|---:|---:|---:|
+| 主轨迹后段 2,626 | 原方法 | 0 | 2 | 0 | 9/9 | 0.00447 |
+| | 中点 | 0 | 1 | 0 | 9/9 | 0.00453 |
+| | 垂足 | 0 | 0 | 0 | 9/9 | 0.00505 |
+| 微扰 8,988 | 原方法 | 9,822.8 | 4,298.0 | 130.4 | 135.4/144 | 0.01453 |
+| | 中点 | 9,710.4 | 4,579.0 | 126.6 | 137.2/144 | 0.01470 |
+| | 垂足 | 8,845.2 | 4,519.4 | 135.6 | 137.0/144 | 0.01495 |
+
+主轨迹后段每次都检查了 1,655,022 个域内留出点对和 5,106,481 个跨集点对。垂足组五次跨集最大比值均低于 0.979，但切换一阶相对差最大值的均值由 0.300 升到 0.318。仅看原始测试段，三组都没有违规点对。按原始测试参考计算，三组 Soft / Hard 生成距离依次为 0.17715 / 0.17657、0.17702 / 0.17677 和 0.18001 / 0.18070。表格文件在各划分复用这组生成距离。
+
+[逐帧统计](results/burst_profile.csv)中，每个微扰留出点对在两端各计一次，跨集点对只计留出端。涉及任一种违规的帧按并集计数。8,988 帧中，原方法平均有 2,679.6 帧涉及违规，垂足组为 2,112.8 帧。第 0 帧时三组的门控所选专家都能达到单点误差阈值，但垂足组仍有 143/428 帧涉及违规。到第 20 帧，垂足组 Hard NRMSE 从 0.0096 升到 0.0199，涉及违规的帧数却降至 100.2/428。单点误差和成对几何需要分别验收。
+
+#### Lorenz 的新初值
+
+对每个配置固定一套训练权重，用初值种子 20261215、20261216 各生成 10 条留出轨迹。表中按两批相加，点对只在各批内部计算。每格按原方法 / 中点 / 垂足排列。每个配置的切换位置相同。
+
+| K | 训练通过的图 | 留出内部违规对 | 训练与留出违规对 | 邻域失败帧，合计 40,000 帧 | 未通过双侧检查的切换 |
+|---:|---:|---:|---:|---:|---:|
+| 8 | 8 / 8 / 8 | 130 / 60 / 50 | 43 / 19 / 21 | 20 / 52 / 23 | 6 / 38 / 6 |
+| 22 | 22 / 22 / 22 | 160 / 81 / 90 | 57 / 49 / 56 | 46 / 44 / 45 | 34 / 34 / 35 |
+| 23 | 23 / 23 / 23 | 295 / 135 / 148 | 97 / 59 / 58 | 54 / 44 / 48 | 36 / 35 / 38 |
+| 30 | 30 / 28 / 29 | 1,264 / 523 / 597 | 359 / 193 / 205 | 93 / 68 / 62 | 32 / 24 / 20 |
+
+两种方向补充都减少了每个配置的留出内部违规对。中点在其中三组更低。K8 的邻域失败数增加，K30 的训练图没有全部通过。
+
+[只动输出层](results/chord_projection.csv)另测两个问题。第一，在通过训练检查的原方法上，沿垂足约束做一轮投影。用干净与带噪特征的均方变化及权重正则确定度量。逐次减半尝试步长，要求真实约束保持通过、合成方向的超限平方和不增、度量下的归一化改变量不超过 0.005。四组 Lorenz 的训练图仍全部通过，留出内部违规对为 110、125、294、1,071。KS 种子 1 的主轨迹后段仍有 1 对跨集违规。
+
+第二，对 K30 未通过的两组，保留每轮遇到的全部真实约束反复投影。中点组经 4 轮通过。垂足组 20 轮后仍未通过，回退到未投影权重，放宽轮数上限后第 26 轮通过。投影表中的 error 和 rho 描述最后一次尝试，remaining 非零时实际评测使用回退值。通过后的垂足组末层权重相对变化达到 1.121，邻域失败由 62 帧增至 164 帧，Soft 生成距离从 0.11501 增至 0.24702。只压低训练集最差值可能损害迁移和生成。
+
+### 只用观测重建二维网格
+
+[分尺度网格检查](results/observed_mesh.csv)在去重后的训练观测上分别取 8、16、32 个近邻。将邻域投影到前两个局部主方向，若第二与第一奇异值之比小于 0.1，或第三与第二之比大于 0.5，就不在该中心提议三角面。保留三个顶点的局部 Delaunay 剖分都认可且不狭长的三角面。对闭合的门控获胜条件 A 和候选条件 U 分别裁剪，检查分片线性坐标的翻折、边界与圆盘条件。下表用 A，内部点指参与三角面且未接触缺口边的点。
+
+| 系统 | 去重点数 | 参与面点数，8 / 16 / 32 近邻 | 32 近邻内部点 |
+|---|---:|---:|---:|
+| Sphere | 5,000 | 4,852 / 4,966 / 5,000 | 4,900 |
+| Torus | 5,000 | 8 / 3,001 / 5,000 | 4,502 |
+| Möbius | 4,999 | 4,437 / 4,936 / 4,895 | 2,508 |
+| Klein | 5,000 | 4,028 / 4,807 / 5,000 | 3,980 |
+| KS | 4,096 | 923 / 1,100 / 1,263 | 276 |
+| Lorenz K8 | 5,000 | 4,498 / 4,545 / 4,562 | 4,100 |
+
+KS 和 Lorenz 使用原方法，解析曲面使用 matched12/refine0。所有区域都存在覆盖或边界未决问题。即便在解析曲面上，局部剖分的分歧也可能造成网格缺口。KS 在 32 近邻下有 2,497 个中心的第二奇异值过小。剩余面上未发现翻折，不能据此确认整张图合法。
+
+### 固定标量解码器可以达到多小的误差
+
+[解码曲线距离](results/curve_bound.csv)固定 LO 与 Cylinder 的两位标量专家和共享解码器，允许每帧任意挑选专家和标量坐标。每位专家的搜索区间取训练候选域的编码范围，再做一次向两端各延伸半个区间的检查。每段坐标区间等分 1,024 份。用带余项的仿射线段包围每段解码曲线，点到线段的最短距离减去余项范数给出下界，实际解码中点的最近距离给出上界。逐帧取所有专家和小段的最小值，再按测试集 NRMSE 聚合。
+
+| 系统 | 权重 | 训练编码区间 | 扩展区间 | 扩展后下界仍超过 0.05 的测试帧 |
+|---|---|---:|---:|---:|
+| LO | v7 | 0.13376–0.13565 | 0.12242–0.12773 | 2,000/2,000 |
+| LO | matched | 0.16224–0.16230 | 0.16185–0.16204 | 2,000/2,000 |
+| Cylinder | v7 | 0.09604–0.09786 | 0.09273–0.09785 | 100/100 |
+| Cylinder | matched | 0.01917–0.01934 | 0.01872–0.01942 | 0/100 |
+
+LO 现有两条曲线在检查范围内无法靠重分配专家或重新选坐标覆盖测试集。Cylinder 的 matched 曲线则有可达的低误差。以上数值使用双精度，没有定向舍入。结论仅针对固定权重、指定区间内的 Hard 解码，不限制 Soft 混合、更换权重或区间外的外推。
+
 ## 运行设置
 
 每项实验用独立的标签保存到本目录的 out 下。PyTorch 模型文件、数据和逐批日志均留在运行目录。
@@ -1029,6 +1113,55 @@ python ks_suffix.py combinedG --source ../..
 python subspace_shift.py shiftG ks lo cylinder $series --source ../..
 python guard_report.py
 python plot_guard.py
+```
+
+### 训练近邻、微扰留出与观测网格
+
+沿用上一节的起点和原方法。下列命令在本目录执行，source 指向包含原始数据与基线日志的项目根目录。
+
+```bash
+set -e
+source=../..
+for i in ks 3 0 1 2 s2 s3 s4 s5; do
+  seed=1
+  name=lorenz
+  start="fitF/$i/grow"
+  case "$i" in
+    ks|s*) name=ks; start=fitF/ks/grow ;;
+  esac
+  case "$i" in s*) seed=${i#s} ;; esac
+  for mode in foot midpoint; do
+    python guard.py "$name" "fitH/$i/$mode" "$start" "$mode" --seed "$seed" --source "$source"
+    python project_last.py "$name" "${mode}H/$i" "fitH/$i/$mode" --source "$source"
+  done
+  tags=("combinedG/$i/clean" "midpointH/$i/clean" "footH/$i/clean")
+  python chord_check.py "$name" "auditH/$i" "$start" "${tags[@]}" --source "$source" --sample
+  if [ "$seed" = 1 ]; then
+    python chord_project.py "$name" "postH/$i" "combinedG/$i/clean" --source "$source"
+    python chord_check.py "$name" "probeH/$i" "$start" "postH/$i" --source "$source" --sample
+    tags+=("postH/$i")
+  fi
+  if [ "$name" = ks ]; then
+    python chord_check.py ks "burstsH/$i" "$start" "${tags[@]}" --source "$source" --bursts
+    python burst_profile.py "burstsH/$i" "${tags[@]}" --source "$source"
+  fi
+done
+for mode in foot midpoint; do
+  python chord_project.py lorenz "postH/$mode" "fitH/2/$mode" --source "$source" --observed-only
+done
+python chord_check.py lorenz probeH/retained fitF/2/grow postH/foot postH/midpoint --source "$source" --sample
+python chord_project.py lorenz postH/long fitH/2/foot --source "$source" --observed-only --rounds 100
+python chord_check.py lorenz probeH/long fitF/2/grow postH/long --source "$source" --sample
+for name in sphere torus mobius klein; do
+  python mesh_check.py "$name" meshH matched12/refine0
+done
+python mesh_check.py ks meshH combinedG/ks/clean --source "$source"
+python mesh_check.py lorenz meshH combinedG/3/clean --source "$source"
+for name in lo cylinder; do
+  python curve_bound.py "$name" curveH --source "$source" --models v7 matched --splits train test
+done
+python chord_report.py
+python plot_chords.py
 ```
 
 ### 特征混合辅助项对照

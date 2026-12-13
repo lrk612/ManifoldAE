@@ -11,6 +11,7 @@ from connected_fit import inputs
 from learn import experts
 from optimization import optimize
 from verify import encode
+from chord import ChordBank
 
 
 def distances(x):
@@ -132,7 +133,10 @@ def fit(net,x,ts,cfg):
     row = torch.arange(b,device=x.device)
     m = b//4
     d = moe.experts[0].encoder[-1].out_features
-    use_diff = cfg.mode in ('inverse','normal')
+    use_chord = cfg.mode in ('foot','midpoint')
+    use_diff = cfg.mode in ('inverse','normal') or use_chord
+    if use_chord:
+        extra = ChordBank(net,x,h,region,cfg.mode,m)
     if use_diff:
         _,singular,vt = torch.linalg.svd(x-x.mean(0),full_matrices=False)
         span = vt[singular>1.e-5*singular[0]].T.contiguous()
@@ -146,6 +150,8 @@ def fit(net,x,ts,cfg):
     def refresh(frac):
         if cfg.mode!='mean' and round(frac*cfg.steps)%100==0:
             bank.copy_(region.worst(net,x,h,m))
+            if use_chord:
+                extra.active.copy_(extra.worst(net,x,h))
 
     def step():
         opt.zero_grad(set_to_none=True)
@@ -185,6 +191,8 @@ def fit(net,x,ts,cfg):
         if cfg.mode=='bridge' or use_diff:
             overlap = bridge(net,h,x,seam,direction,radius2)
         loss = ordinary+2*penalty+.25*overlap
+        if use_chord:
+            loss = loss+2*extra.loss(net,x,h)
         if use_diff:
             inverse,symmetry = differential(net,x[i[:m]],k[:m],span)
             defect = inverse if cfg.mode=='inverse' else inverse+symmetry
@@ -212,7 +220,7 @@ if __name__=='__main__':
     p.add_argument('name',choices=('ks','lorenz'))
     p.add_argument('tag')
     p.add_argument('start')
-    p.add_argument('mode',choices=('mean','focus','bridge','inverse','normal'))
+    p.add_argument('mode',choices=('mean','focus','bridge','inverse','normal','foot','midpoint'))
     p.add_argument('--steps',type=int,default=5000)
     p.add_argument('--batch',type=int,default=128)
     p.add_argument('--device',default='cuda')
