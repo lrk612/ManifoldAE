@@ -221,8 +221,7 @@ $$
 $$
 \boxed{
 \tau_{ji}
-=
-\phi_j\circ\phi_i^{-1}
+=\phi_j\circ\phi_i^{-1}
 }
 $$
 
@@ -255,8 +254,7 @@ $$
 $$
 \boxed{
 \psi_i(\phi_i(x))
-=
-\psi_j(\phi_j(x))
+=\psi_j(\phi_j(x))
 =x
 }
 $$
@@ -268,8 +266,7 @@ $$
 $$
 \boxed{
 D\psi_i(z_i)
-=
-D\psi_j(z_j)D\tau_{ji}(z_i)
+=D\psi_j(z_j)D\tau_{ji}(z_i)
 }
 $$
 
