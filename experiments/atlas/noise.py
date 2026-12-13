@@ -59,7 +59,7 @@ class Corrected(nn.Module):
         return self.decode(self.encode(x,t))
 
 
-def fit(model, adapter, x, ts, cfg):
+def fit(model, adapter, x, ts, cfg, routing=None):
     params = [{'params':adapter.parameters(),'lr':x.new_tensor(.002)}]
     opt = torch.optim.Adam(params,fused=True,capturable=x.is_cuda)
     norms = x.square().sum(-1)
@@ -77,6 +77,8 @@ def fit(model, adapter, x, ts, cfg):
         f,_ = experts(model.moe,h)
         g = model.moe.gate(h).softmax(1)
         y = base.decode(f.flatten(0,1)).unflatten(0,g.shape)
+        if routing is not None:
+            g = routing(h,t,y,g)
         soft = (y*g[...,None]).sum(1)
         hard_loss = ((y-target[:,None]).square().sum(-1)*g).sum(1)
         soft_loss = (soft-target).square().sum(-1)
