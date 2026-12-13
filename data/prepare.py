@@ -107,10 +107,10 @@ def prepare(system):
         elif system == 'lo':
             with np.load(HERE / 'initial' / 'fields.npz') as initial:
                 save_runs(work, 'lo.npy', shape, size, [initial['lo']], integrate_lo)
-        elif system == 'fhn_stable' and not (RAW / 'fhn_periodic.npy').exists():
-            from .periodic_fhn import simulate
+        elif system == 'fhn' and not (RAW / 'fhn.npy').exists():
+            from .fhn import simulate
             solver = compile_solver('fhn_rk4', work)
-            save_runs(work, 'fhn_periodic.npy', shape, size, [solver],
+            save_runs(work, 'fhn.npy', shape, size, [solver],
                       lambda binary: simulate(binary, work, size))
         elif system == 'cylinder':
             jobs = [('cylinder.npy', size, [0.]), ('cylinder_extra.npy', 300, [.01]),
