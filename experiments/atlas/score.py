@@ -9,14 +9,16 @@ from pilot import OUT, SHAPES, load
 
 
 @torch.no_grad()
-def scan(net, name, n=256, margin=.5):
+def scan(net, name, n=256, margin=.5, *, seed=1):
+    if getattr(net,'data_seed',seed)!=seed:
+        raise ValueError('Chart and observation projections differ')
     # Match the original midpoint quadrature used by charts/manifolds/measure.py.
     if name == 'mobius':
         i = np.arange(n*n)
         q = topology._surface(name, (i//n+.5)*2*np.pi/n, (i%n+.5)/n-.5)
     else:
         q = topology._mesh(name, n**2 if name=='circle' else n)[0]
-    pr = topology.ManifoldDataset(name, high_dim=64, seed=1).projection_matrix
+    pr = topology.ManifoldDataset(name, high_dim=64, seed=seed).projection_matrix
     points = torch.from_numpy(q @ pr.T)
     radius = (points-points.mean(0)).square().sum(1).mean().sqrt()
     err = []

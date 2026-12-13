@@ -27,7 +27,7 @@ def _affine(layer, prev=None):
 @torch.no_grad()
 def layers(net, name):
     """Fold affine pairs, observation projection, and fixed time embedding."""
-    pr = ManifoldDataset(name, high_dim=64, seed=1).projection_matrix.astype(float)
+    pr = ManifoldDataset(name, high_dim=64, seed=getattr(net,'data_seed',1)).projection_matrix.astype(float)
     e = net.autoencoder.encoder
     t = net.autoencoder.time_embed(torch.tensor([[.99]], dtype=torch.double)).numpy()[0]
     a, b = _affine(e[0])

@@ -11,18 +11,20 @@ from learn import experts
 from optimization import optimize
 
 
-def refine(name,cfg):
+def refine(name,cfg,*,data_seed=1,log_root=ROOT/'log'):
     dest = OUT/cfg.tag/f'{name}.pth'
     if dest.exists():
         return
     dest.parent.mkdir(exist_ok=True,parents=True)
     start = time.time()
-    _,data,_,ts,_ = prepare(name,1)
+    _,data,_,ts,_ = prepare(name,data_seed)
     state = torch.load(OUT/cfg.source/f'{name}.pth',map_location='cpu',weights_only=True)
+    if state.get('data_seed',1)!=data_seed:
+        raise ValueError('Chart and data seeds differ')
     net = load(name,cfg.source,cfg.device)
     if cfg.teacher:
         teacher = BottleneckNet(64).to(cfg.device).requires_grad_(False)
-        teacher.load_state_dict(torch.load(ROOT/'log'/name/'x64_z64/seed1/model.pth',
+        teacher.load_state_dict(torch.load(log_root/name/'x64_z64'/f'seed{data_seed}'/'model.pth',
                                              map_location='cpu',weights_only=True))
     x = data.to(cfg.device)
     base = net.autoencoder
@@ -131,11 +133,12 @@ def refine(name,cfg):
         return torch.stack([clean,mix,secant,cycle,match,position,noisy]).detach()
 
     optimize(step,opt,lr,cfg.steps,name,floor=.01)
-    save_state(dest,{'model':net.state_dict(),'args':state['args'],'refine':vars(cfg)})
+    save_state(dest,{'model':net.state_dict(),'args':state['args'],'refine':vars(cfg),
+                     'data_seed':data_seed})
     print('DONE',name,round(time.time()-start,1),flush=True)
 
 
-if __name__ == '__main__':
+def arguments(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('tag')
     parser.add_argument('source')
@@ -150,7 +153,11 @@ if __name__ == '__main__':
     parser.add_argument('--match',type=float,default=.5)
     parser.add_argument('--teacher',action='store_true')
     parser.add_argument('--uniform',action='store_true',help='Separate denoising samples from the oversampled seams.')
-    cfg = parser.parse_args()
+    return parser.parse_args(argv)
+
+
+if __name__ == '__main__':
+    cfg = arguments()
     print(cfg,flush=True)
     for name in cfg.names:
         refine(name,cfg)

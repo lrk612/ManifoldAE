@@ -148,6 +148,7 @@ def load(name,tag,device='cpu'):
     k=ck['model']['moe.gate.expert_embeddings'].shape[0]
     net=MoE_BottleneckNet(64,intrinsic_dim=SYSTEMS[name][0],n_experts=k).to(device)
     net.load_state_dict(ck['model'])
+    net.data_seed=ck.get('data_seed',1)
     smooth(net.moe,ck['args'].get('local_beta',ck['args']['beta']))
     smooth(net.autoencoder,ck['args']['beta'])
     return net.eval()

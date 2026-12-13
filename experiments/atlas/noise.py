@@ -97,13 +97,15 @@ def attach(net,state,device):
     return net.eval()
 
 
-def run(name,cfg):
+def run(name,cfg,*,data_seed=1):
     dest = OUT/cfg.tag/f'{name}.pth'
     dest.parent.mkdir(parents=True,exist_ok=True)
     if dest.exists():
         raise FileExistsError(dest)
     net = load(name,cfg.source,cfg.device).requires_grad_(False)
-    _,data,_,ts,_ = prepare(name,1)
+    if getattr(net,'data_seed',1)!=data_seed:
+        raise ValueError('Chart and data seeds differ')
+    _,data,_,ts,_ = prepare(name,data_seed)
     x = data.to(cfg.device)
     if cfg.local_time:
         ts = local_time(net,x,ts)
@@ -120,7 +122,7 @@ def run(name,cfg):
     print('DONE',name,flush=True)
 
 
-if __name__=='__main__':
+def arguments(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('tag')
     parser.add_argument('source')
@@ -131,6 +133,10 @@ if __name__=='__main__':
     parser.add_argument('--device',default='cuda')
     parser.add_argument('--sample-target',action='store_true')
     parser.add_argument('--local-time',action='store_true')
-    cfg = parser.parse_args()
+    return parser.parse_args(argv)
+
+
+if __name__=='__main__':
+    cfg = arguments()
     for name in cfg.names:
         run(name,cfg)

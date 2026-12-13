@@ -191,10 +191,12 @@ def check(simplices,logits,z,k,margin):
 
 
 @torch.no_grad()
-def evaluate(net,name,n=128,margin=.5):
+def evaluate(net,name,n=128,margin=.5,*,seed=1):
+    if getattr(net,'data_seed',seed)!=seed:
+        raise ValueError('Chart and observation projections differ')
     mesh = _mesh(name,n*n if name=='circle' else n)
     simplices = mesh[2] if name=='circle' else mesh[4]
-    pr = ManifoldDataset(name,high_dim=64,seed=1).projection_matrix
+    pr = ManifoldDataset(name,high_dim=64,seed=seed).projection_matrix
     x = torch.from_numpy(mesh[0]@pr.T)
     logits,z = [],[]
     for points in x.split(2048):

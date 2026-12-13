@@ -14,6 +14,55 @@ with patch.object(sys, 'path', [str(ATLAS), *sys.path]):
     from learn import experts
     from noise import NoiseEncoder, attach, posterior
     from prior import prior
+    import domain
+    import strip_edge
+    from coverage_probe import counts, invert
+    import holdout
+    from pair_bound import lift, regular
+    from edge_cover import split_count
+    from scipy.sparse import csr_matrix
+
+
+class ContinuousChecks(unittest.TestCase):
+    @staticmethod
+    def linear_gate(axis):
+        # softplus(t) - softplus(-t) = t. Use an exactly known separating plane.
+        a = np.eye(3)[:,axis]
+        w = np.stack((a,-a),axis=1)
+        layer = w,np.zeros(2),torch.nn.Softplus(beta=2.)
+        final = np.array([[1.,0.],[-1.,0.]]),np.zeros(2)
+        return [],[layer,final],[]
+
+    def test_strip_distinguishes_two_physical_arcs(self):
+        for axis, expected in [(0,2),(1,1)]:
+            rows = list(strip_edge.inspect(self.linear_gate(axis),128,8,.1,4096))
+            self.assertTrue(all(r['undecided']==0 for r in rows))
+            self.assertTrue(all(r['components']==expected for r in rows))
+            self.assertTrue(all(r['edge_pass']==(expected==1) for r in rows))
+
+    def test_sphere_and_wrapped_strip(self):
+        for name, expected in [('sphere',1),('torus',0)]:
+            with patch.object(domain,'layers',return_value=self.linear_gate(0)):
+                audit = list(domain.run(None,name,32,1,.1,12000))
+            self.assertEqual([x['radial_pass'] for x in audit],[expected]*4)
+
+    def test_twisted_coordinate_lift(self):
+        a = np.array([[31,3],[0,28]])
+        b = a[::-1]
+        for surface in ('mobius','klein'):
+            np.testing.assert_array_equal(lift(surface,a,b,32),[[1,0],[-1,0]])
+        np.testing.assert_array_equal(lift('torus',a,b,32),[[1,-7],[-1,7]])
+
+    def test_singular_interval_is_not_separated(self):
+        m = np.array([[1.,0.,0.,1.],[1.,0.,0.,0.],[1.,0.,0.,-1.]])
+        np.testing.assert_array_equal(regular(m-.1,m+.1),[True,False,True])
+
+    def test_multiple_boundary_components(self):
+        graph = csr_matrix(np.eye(9,k=1)+np.eye(9,k=-1))
+        region = np.ones(9,dtype=bool)
+        self.assertEqual(split_count(np.arange(9),graph,region,3),1)
+        region[4] = False
+        self.assertEqual(split_count(np.arange(9),graph,region,3),2)
 
 
 class GraphTests(unittest.TestCase):
@@ -77,6 +126,30 @@ class MeshTests(unittest.TestCase):
 
 
 class ModelTests(unittest.TestCase):
+    def test_sparse_boundary_across_scales(self):
+        x = np.ones((40,3))
+        for large,expected in [([2,3,4],5),([1,2,5],15)]:
+            outputs = [(np.array([2,3,4]),None),(np.array(large),None)]
+            with patch.object(holdout,'boundary_samples',side_effect=outputs):
+                self.assertEqual(holdout.neighborhood(x,d=2,k=5)[0],expected)
+
+    def test_fixed_edges_attribution(self):
+        # Each of five edges fails at a different criterion, or passes all.
+        mask = torch.tensor([[0,0,0],[1,1,1],[1,0,0],[0,1,0],[1,0,0],
+                             [1,1,0],[1,0,1],[1,0,1],[1,1,0],[1,1,0]])
+        logits = torch.tensor([[1.,0.,-1.],[0.,1.,-1.]]*5)
+        a = torch.arange(0,10,2)
+        row = counts((1-mask).float(),logits,(a,a+1))
+        keys = ('switches','each','one_common','two_common','actual_pair')
+        self.assertEqual(tuple(row[k] for k in keys),(5,4,3,2,1))
+
+    def test_latent_descent(self):
+        x = torch.tensor([[1.,2.],[-3.,4.]])
+        z = torch.zeros((2,3,1))
+        before,after = invert(lambda t: torch.cat([t,0*t],-1),z,x,20)
+        self.assertTrue((after<=before).all())
+        torch.testing.assert_close(after[:,0],x[:,1].abs()/np.sqrt(2.),rtol=.001,atol=.001)
+
     def test_vectorized_experts(self):
         moe = MoE_AE(bottleneck_dim=5, intrinsic_dim=2, n_experts=3).double()
         h = torch.randn(7, 5, dtype=torch.double, requires_grad=True)

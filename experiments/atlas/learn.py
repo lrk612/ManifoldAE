@@ -25,13 +25,13 @@ def experts(moe,h):
     return block('decoder',z).transpose(0,1), z.transpose(0,1)
 
 
-def train(name,cfg):
+def train(name,cfg,*,data_seed=1,log_root=ROOT/'log'):
     dest = OUT/cfg.tag/f'{name}.pth'
     if dest.exists():
         return
     dest.parent.mkdir(exist_ok=True,parents=True)
     start = time.time()
-    _,data,_,ts,_ = prepare(name,1)
+    _,data,_,ts,_ = prepare(name,data_seed)
     torch.manual_seed(cfg.seed)
     d = SYSTEMS[name][0]
     k = cfg.factor*d
@@ -39,7 +39,14 @@ def train(name,cfg):
         from cover import choose
         if cfg.euclidean:
             raise ValueError('Automatic selection requires graph distances.')
-        k, trials = choose(data.numpy(), d, cfg.seed, cfg.nn, cfg.spread, cfg.limit)
+        if cfg.edge_aware:
+            if cfg.spread!=1.:
+                raise ValueError('Boundary screening expects unit spread')
+            from edge_cover import screen
+            trials = list(screen(data.numpy(),d,[cfg.seed],cfg.nn,cfg.limit))
+            k = trials[-1]['K'] if trials[-1]['accepted'] else None
+        else:
+            k, trials = choose(data.numpy(), d, cfg.seed, cfg.nn, cfg.spread, cfg.limit)
         print('COVER', name, trials, flush=True)
         if k is None:
             raise ValueError(f'{name}: no candidate passed the distance check')
@@ -51,7 +58,7 @@ def train(name,cfg):
     scale = (x-x.mean(0)).square().sum(1).mean()
     net = MoE_BottleneckNet(64,intrinsic_dim=d,n_experts=k).to(cfg.device)
     base = net.autoencoder
-    base.load_state_dict(torch.load(ROOT/'log'/name/'x64_z64/seed1/model.pth',
+    base.load_state_dict(torch.load(log_root/name/'x64_z64'/f'seed{data_seed}'/'model.pth',
                                     map_location='cpu',weights_only=True))
     teacher = copy.deepcopy(base).requires_grad_(False)
     smooth(base,cfg.beta).requires_grad_(False)
@@ -110,17 +117,18 @@ def train(name,cfg):
         coeff[3].fill_(cfg.feature*(.02+.98*cool))
 
     optimize(step,opt,lr,cfg.steps,name,anneal)
-    save_state(dest,{'model':net.state_dict(),'args':vars(cfg)})
+    save_state(dest,{'model':net.state_dict(),'args':vars(cfg),'data_seed':data_seed})
     print('DONE',name,round(time.time()-start,1),flush=True)
 
 
-if __name__=='__main__':
+def arguments(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('tag')
     parser.add_argument('names',nargs='+',choices=SYSTEMS)
     parser.add_argument('--device',default='cuda')
     parser.add_argument('--factor',type=int,default=2)
     parser.add_argument('--auto', action='store_true', help='Select K by training graph stress')
+    parser.add_argument('--edge-aware',action='store_true',help='With --auto, reject split boundary traces')
     parser.add_argument('--limit',type=float,default=.1)
     parser.add_argument('--seed',type=int,default=1)
     parser.add_argument('--steps',type=int,default=6000)
@@ -135,7 +143,14 @@ if __name__=='__main__':
     parser.add_argument('--route',type=float,default=.02)
     parser.add_argument('--spread',type=float,default=1.)
     parser.add_argument('--euclidean',action='store_true')
-    cfg = parser.parse_args()
+    args = parser.parse_args(argv)
+    if args.edge_aware and not args.auto:
+        parser.error('--edge-aware requires --auto')
+    return args
+
+
+if __name__=='__main__':
+    cfg = arguments()
     print(cfg,flush=True)
     for name in cfg.names:
         train(name,cfg)
