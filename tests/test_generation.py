@@ -6,7 +6,7 @@ import numpy as np
 import torch
 
 from core import phase1, phase2
-from core.model import BottleneckNet, MoE_BottleneckNet
+from core.model import BottleneckNet, MoE_BottleneckNet, decode_soft
 from core.run import check_backbone
 from manifolds.datasets import ManifoldDataset
 from manifolds.evaluate import wasserstein_distance
@@ -47,7 +47,15 @@ class GenerationTests(unittest.TestCase):
         selected = gate.argmax(-1)
         torch.testing.assert_close(one_hot, torch.nn.functional.one_hot(selected, 4).float())
         torch.testing.assert_close(hard, model.autoencoder.decode(outputs[torch.arange(len(x)), selected]))
-        torch.testing.assert_close(soft, model.autoencoder.decode((outputs * gate[..., None]).sum(1)))
+        predictions = torch.stack([model.autoencoder.decode(z) for z in outputs.unbind(1)], dim=1)
+        torch.testing.assert_close(soft, (predictions * gate[..., None]).sum(1))
+
+    def test_chunked_soft_decodes_before_weighting(self):
+        # 非线性解码时，先求均值再平方会得到 1，正确的加权平方和为 2.5。
+        z = torch.tensor([[-1.], [1.], [2.]]).repeat(11000, 1, 1)
+        gate = torch.tensor([.25, .25, .5]).repeat(len(z), 1)
+        actual = decode_soft(torch.square, z, gate)
+        torch.testing.assert_close(actual, torch.full((len(z), 1), 2.5))
 
     @unittest.skipUnless(torch.cuda.is_available(), 'requires CUDA')
     def test_phase2_graph_including_partial_batch(self):
@@ -72,8 +80,12 @@ class GenerationTests(unittest.TestCase):
         for height, width in ((100, 100), (128, 128), (200, 100)):
             model = SpatialMoEBottleneckNet((2, height, width))
             x = torch.randn(2, 2 * height * width)
-            output, _ = model(x, torch.ones(2, 1))
+            t = torch.ones(2, 1)
+            output, gate = model(x, t)
             self.assertEqual(output.shape, x.shape)
+            h = model.autoencoder.encode(x, t)
+            predictions = [model.autoencoder.decode(expert(h)[0]) for expert in model.moe.experts]
+            torch.testing.assert_close(output, (gate * torch.stack(predictions, dim=1)).sum(1))
 
     def test_metric_coordinates_and_masses(self):
         ds = ManifoldDataset('klein', n_steps=63, high_dim=64, noise=0.)

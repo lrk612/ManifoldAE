@@ -31,8 +31,8 @@ def scan(net, name, n=256, margin=.5, *, seed=1):
         y = base.decode(f.flatten(0,1)).unflatten(0,p.shape)
         diff = (y-x[:,None]).norm(dim=-1)
         hard = diff.gather(1,p.argmax(1,keepdim=True)).squeeze(1)
-        soft = (base.decode((f*p[...,None]).sum(1))-x).norm(dim=1)
-        blend = ((y*p[...,None]).sum(1)-x).norm(dim=1)
+        soft = ((y*p[...,None]).sum(1)-x).norm(dim=1)
+        blend = soft  # Keep the original output-mixture column for existing CSV readers.
         worst = (diff*support).amax(1)
         err.append(torch.stack([hard,soft,blend,worst],1))
     errors = torch.cat(err)/radius

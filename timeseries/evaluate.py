@@ -4,6 +4,7 @@ import shutil
 import numpy as np
 import torch
 
+from core.model import decode_soft
 from pde.evaluate import SAMPLES, generation_distance, reconstruct, sample
 from .plots import plot_gates, plot_reconstruction, plot_samples, plot_trace
 
@@ -16,9 +17,9 @@ def decode(x, base, model):
     t = x.new_full((len(x), 1), .99)
     h = base.encode(t * x, t)
     features, gate = model.moe.expert_outputs(h)
-    soft = (gate.unsqueeze(-1) * features).sum(1)
+    soft = decode_soft(base.decode, features, gate)
     hard = features[torch.arange(len(x), device=x.device), gate.argmax(1)]
-    return torch.stack([base.decode(z) for z in (h, soft, hard)]), gate
+    return torch.stack([base.decode(h), soft, base.decode(hard)]), gate
 
 
 def _measure(ds, base, model, device):

@@ -7,7 +7,7 @@ import torch
 
 here = Path(__file__).resolve().parent
 sys.path.insert(0, str(here.parents[2]))
-from core.model import BottleneckNet, MoE_BottleneckNet
+from core.model import BottleneckNet, MoE_BottleneckNet, decode_soft
 from timeseries.train import fit, PHASE1_EPOCHS, PHASE2_EPOCHS
 from timeseries.series import Series
 from timeseries.dimension import geometry
@@ -54,7 +54,7 @@ def score(name, net, theta, seed, k, folder):
     top = g.argmax(1)
     z = torch.cat([e.encoder(h) for e in net.moe.experts], 1)
     hard = net.autoencoder.decode(outputs[torch.arange(len(xs)), top])
-    soft = net.autoencoder.decode((outputs * g[:, :, None]).sum(1))
+    soft = decode_soft(net.autoencoder.decode, outputs, g)
     err = (hard - xs).square().mean(1).sqrt()
     ids = top.cpu().numpy()
     vals = z[torch.arange(len(xs)), top].cpu().numpy()

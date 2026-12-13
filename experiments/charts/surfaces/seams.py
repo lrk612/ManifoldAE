@@ -28,7 +28,8 @@ def gaps(arr):
     gap = np.linalg.norm(y[idx, a] - y[idx, c], axis=1)
     err_a = np.linalg.norm(y[idx, a] - r, axis=1)
     err_c = np.linalg.norm(y[idx, c] - r, axis=1)
-    soft = f.model.autoencoder.decode(f.model.moe(h)[0]).numpy()
+    gate = f.model.moe.gate(h).softmax(1).numpy()
+    soft = (y * gate[..., None]).sum(1)
     err_s = np.linalg.norm(soft - r, axis=1)
     precision = np.linalg.norm(f.native(left) - f.native(right), axis=1)
     rows = np.c_[p, a, c, b, precision, gap, err_a, err_c, err_s]

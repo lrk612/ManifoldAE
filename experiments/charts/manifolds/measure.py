@@ -63,7 +63,7 @@ def outputs(model, x):
     g = logit.softmax(1)
     y = a.decode(f.flatten(0, 1)).unflatten(0, (len(x), len(model.moe.experts)))
     hard = y[torch.arange(len(x)), g.argmax(1)]
-    soft = a.decode((f * g.unsqueeze(-1)).sum(1))
+    soft = (y * g.unsqueeze(-1)).sum(1)
     return g, z, a.decode(h), hard, soft, y, logit
 
 

@@ -48,7 +48,7 @@ def run(tags,device,output='lorenz.csv'):
             errors = []
             for block in tracks.flatten(0,1).split(1024):
                 h = encode(net.autoencoder,block)
-                rec = net.autoencoder.decode(net.moe(h,hard=hard)[0])
+                rec,_ = net.moe(h,hard=hard,decode=net.autoencoder.decode)
                 errors.append((rec-block).square().sum(1))
             result[key] = torch.cat(errors).mean().sqrt().item()/radius
             samples,_,_ = phase2.sample(net,ds,num_samples=SAMPLES,steps=100,

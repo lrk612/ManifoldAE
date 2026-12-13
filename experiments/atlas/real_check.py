@@ -118,7 +118,7 @@ def evaluate(label, net, x, channels, edges, ts, truth=None, noise=None):
             f,_ = experts(net.moe,h)
             y = base.decode(f.flatten(0,1)).unflatten(0,logits.shape)
             hard = y[torch.arange(len(h),device=x.device),logits.argmax(1)]
-            outputs = [base.decode((f*logits.softmax(1)[...,None]).sum(1)),hard]
+            outputs = [(y*logits.softmax(1)[...,None]).sum(1),hard]
             differences.append(y-block[:,None])
             scores.append(logits)
         full += (torch.stack(outputs)-block).square().sum(1,dtype=torch.float64)
