@@ -742,6 +742,110 @@ $$
 
 各列取全部 $q$ 中最大下界。较小的下界不代表该误差可达到，LO 的高误差仍需另查。一般神经网络和 Soft 混合不受此次数限制。
 
+### 固定路由后的域内可逆性和切换相容性
+
+保持 grow 的共享编码器、门控和专家维度不变，只更新各专家和共享解码器。这样相同轨迹上的切换时刻完全相同，便于区分门控变化与解码质量变化。另列的 bounded 只作干净点诊断，重新打分可能改变切换集合。
+
+对候选域内的训练点，记 $F_i=\psi_i\circ\phi_i$，$r_i(x)=F_i(x)-x$。用训练均方根半径归一化单点残差。对不同的两个点检查
+
+$$
+\rho_i(x,y)=\frac{\|r_i(x)-r_i(y)\|}{\|x-y\|}.
+$$
+
+若所有点对的最大比值小于 1，则由反三角不等式，重建点距至少为原点距的 $1-\max\rho_i$ 倍。因而该有限集合上同一专家不会将两个不同点编码为相同坐标。接近 1 时下界很弱，超过 1 也不能直接断定编码碰撞。
+
+#### 训练对照
+
+各组共用起点、训练点、批量 128 和 5,000 步余弦降学习率。专家与共享解码器的初始学习率分别为 0.00025 和 0.00005。训练只访问训练样本。以下各行依次增加损失。
+
+| 组别 | 新增约束 |
+|---|---|
+| mean | 随机抽取候选域内的点与同域近邻，最小化两端平均重建误差平方、$0.05^2\rho^2$ 与 0.1 倍的带噪蒸馏误差 |
+| focus | 每 100 步全域搜索，分别保留误差最大的 32 个点和最差割线比最高的 32 个锚点及其配对点。增加 $2[(e-0.035)_+^2+0.05^2(\rho^2-0.9^2)_+^2]$ 的分组均值 |
+| bridge | 在训练 8 近邻图的跨专家边取两端，以本端路由专家为源，另一位为目标。约束两位专家重建同一个点，并沿源坐标随机单位方向用正负 0.01 的扰动比较跨图前后的解码差分。两项权重为 0.25 和 $0.25\times0.05^2$ |
+| inverse | 记 $B=D\phi_i(x)$、$T=D\psi_i(\phi_i(x))$，在候选点加入 $\|BT-I_d\|_F^2/d$ |
+| normal | 令 $V$ 为训练观测中心化后奇异值大于最大值 $10^{-5}$ 倍的右奇异向量组。对 $J=V^\top TBV$ 加入 $\|J-J^\top\|_F^2/(2d)$ |
+
+最后两项的权重均为 $0.25\times0.05^2$，用自动微分计算。若 $BT=I$，则 $TB$ 是幂等映射。再要求 $TB$ 对称，它就是正交投影。实际对称损失只作用于训练观测张成的数值子空间，不能推出整个环境空间的正交性。该子空间在 Lorenz 上为 3 维、KS 上为 15 维，与专家坐标维度 2 分开。
+
+#### 输出层可行性修正
+
+固定所有隐藏层，记最后一层的输入为增广行向量 $h$，权重及偏置合并为 $W$。单点约束与割线约束都可写成 $\|hW-y\|\le R$，后者取两个点的特征差和观测差。若违反约束，令 $e=hW-y$，执行
+
+$$
+W\leftarrow W-
+\frac{M^{-1}h^\top}{hM^{-1}h^\top}
+\left(1-\frac{R}{\|e\|}\right)e .
+$$
+
+这是在度量 $\mathrm{tr}(\Delta W^\top M\Delta W)$ 下对单个约束的最近投影。clean 使用训练候选特征二阶矩加 $5\times10^{-5}I$ 作为 $M$，noisy 另加带噪特征二阶矩。两者从 bridge 出发。combined 在 normal 后应用相同的 clean 步骤。每轮重新检查全体候选域点对，将归一化误差达到 0.0499 的点向 0.0495 修正，将比值达到 0.9995 的点对向 0.999 修正。最多 20 轮，未满足时保留输入权重。[各轮记录](results/projection.csv)中的 change 是相对起点的参数变化范数。最终按实际存储精度加载，再转双精度重新验收。
+
+#### 测试口径
+
+[固定路由对照](results/guard.csv)中，standard 沿用原留出集。两批 Lorenz 新初值的种子为 20261214、20261215，各含 10 条轨迹共 20,000 帧。Soft 和 Hard 生成距离只在 standard 的原门控行列出，沿用原始切换时刻、100 步 Euler 和采样种子 20261129。所有 Soft 结果均先逐专家解码再加权。
+
+在每条切换边的两个端点分别考察两个过渡方向，先取边内最坏值，再跨边统计 P95 和最大值。gap 是两个专家对同一观测的解码差，side 是两位专家中较大的重建误差。过渡使用 $\tau_{ji}=\phi_j\circ\psi_i$。transition 与 cycle 比较跨图一次、往返一次后的解码和源解码。带 z 后缀的列用坐标原单位。自动微分给出
+
+$$
+e_{C^1}=
+\frac{\|D\psi_j(\tau_{ji}(z_i))D\tau_{ji}(z_i)-D\psi_i(z_i)\|_F}
+{\|D\psi_i(z_i)\|_F},
+\qquad
+e_{\rm cycle}=\frac{\|D(\tau_{ij}\circ\tau_{ji})(z_i)-I_d\|_F}{\sqrt d}.
+$$
+
+[全点对检查](results/held_pairs.csv)在各专家候选域内分别遍历训练点对、测试点对和跨集点对。Lorenz 取种子 20261215，KS 取原测试集。相距不超过 $10^{-12}$ 的点对跳过，同一点对可在不同专家内各计一次。bad 统计 $\rho\ge1$ 的点对，flat 统计坐标距离与观测距离之比不超过 $10^{-10}$ 的点对，后者受坐标尺度影响。
+
+#### KS 和 Lorenz 的结果
+
+[KS 五组配对微调](results/ks_repeats.csv)共用同一份 grow 权重，微调种子为 1 至 5。每组单独检查 3,966,003 个训练点对、435,850 个测试点对和 2,561,751 个跨集点对。前三列是五次实验中该类点对全部满足 $\rho<1$ 的次数，其他列为均值。
+
+| KS K4D2 | 训练 | 测试 | 跨集 | Hard / Soft NRMSE | 最大接缝差 | 最大一阶相对差 | Soft / Hard 生成距离 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| bridge | 0/5 | 5/5 | 0/5 | 0.00421 / 0.00418 | 0.02487 | 0.29449 | 0.17121 / 0.17084 |
+| normal | 1/5 | 5/5 | 5/5 | 0.00409 / 0.00408 | 0.01986 | 0.29757 | 0.17720 / 0.17662 |
+| combined | 5/5 | 5/5 | 5/5 | 0.00410 / 0.00408 | 0.02027 | 0.29738 | 0.17715 / 0.17657 |
+
+三组在原测试集的 4 次切换都通过双侧 0.05 检查。normal 比 bridge 的最大接缝差更小，生成距离有所增加，最大一阶相对差没有同步降低。输出层修正把最后的训练约束推入可行范围，在五个种子上均只需一轮。最大割线比约为 0.999，离失去该充分条件仍很近。
+
+**额外留出检查**。KS 原测试段只有 3 个专家进入候选域。将连续的验证段和测试段合为 [2,626 帧](results/ks_suffix.csv)，4 位专家都进入候选域。五次 combined 的 9 次切换均通过双侧重建检查，1,655,022 个留出点对没有违规，但每次在 5,106,481 个跨集点对中都有 2 个违规。合并训练与留出点构造的[对称 8 和 32 近邻图](results/ks_suffix_paths.csv)上，Top1 域与候选域均为每个专家一个连通分量。连通和局部重建通过仍不足以说明不存在折叠。
+
+![输出层修正后的最差跨集割线分解，以及 KS 各微调种子的最大割线比](results/guard.png)
+
+[左图](results/worst_cross.csv)用 clean 组的最差跨集点对。设重建差向量相对于原始差向量的长度比为 $a$，夹角为 $\theta$，则
+
+$$
+\rho^2 = 1+a^2-2a\cos\theta .
+$$
+
+横纵坐标是 $a\cos\theta$ 与 $a\sin\theta$。点到 $(1,0)$ 的距离就是残差割线比。KS 最差点对为训练索引 4090 和测试索引 143，两个点的专家 1 概率都超过 0.99。按该专家训练域的观测与坐标均方根半径分别归一化，编码后距离与原距离之比为 0.585。解码后 $a=0.505$，$\cos\theta=0.067$。两点编码仍然分开，重建连线与原连线却近乎垂直。右图纵轴是原训练和测试两集合中三类点对最大比值相对 1 的百分比变化，在正负 0.1% 之外使用对数刻度。
+
+Lorenz 下表使用种子 1。所有实验保持每位专家二维。训练验收对照为 bridge 和 combined，后两列使用 20261215 新轨迹。
+
+| K | 训练通过图数 | combined 邻域失败数，原留出 / 20261214 / 20261215 | 测试点对违规，bridge → normal → combined | 跨集点对违规，bridge → normal → combined |
+|---|---:|---:|---:|---:|
+| 8 | 6 → 8 | 14 / 5 / 12 | 72 → 55 → 64 | 24 → 19 → 20 |
+| 22 | 21 → 22 | 14 / 17 / 20 | 101 → 95 → 77 | 38 → 37 → 29 |
+| 23 | 22 → 23 | 36 / 17 / 37 | 171 → 154 → 156 | 65 → 58 → 60 |
+| 30 | 30 → 30 | 25 / 21 / 51 | 552 → 480 → 480 | 93 → 86 → 86 |
+
+normal 在四种配置上都比 bridge 减少了两类留出点对违规。输出层修正后，训练集全部通过，但 K8、K23 的两类违规数均有回升。K30 在 normal 后已经满足修正条件，输出权重没有变化。另一个对照是 K8 的 mean 加 bounded，三批轨迹共 60,000 帧没有邻域失败，最后一批仍有 26 个测试点对和 24 个跨集点对违规。有限图上的表现不能外推为连续域上的可逆性。
+
+#### 训练和留出观测的子空间变化
+
+[子空间诊断](results/subspace_shift.csv)使用 KS、LO、Cylinder 和 11 组时间序列。对训练观测拟合仿射 PCA，再在各划分计算投影残差。self 列使用该划分自己拟合的 PCA，仅诊断该段内部的离散程度。mean_shift 为训练子空间外的均值漂移。场数据另用主训练轨迹最后 10% 的帧拟合。全程沿用训练误差尺度。时间序列与前述跨系统检查采用相同的抽样方式。随机低秩分解种子 20261213，5 次幂迭代，最大保留维度外增加至多 16 个方向。检查的线性秩截断到观测宽度，和专家的非线性坐标维度分开。
+
+| 系统 | 线性秩 $d+1$ | 训练拟合后测试 | 测试段自身拟合 | 训练末段拟合后测试 |
+|---|---:|---:|---:|---:|
+| KS | 3 | 0.0734 | 0.0728 | 0.1368 |
+| LO | 2 | 0.1641 | 0.0101 | 0.0693 |
+| Cylinder | 2 | 0.2213 | 0.2212 | 0.2238 |
+| Appliances | 3 | 0.6787 | 0.4524 | — |
+| Weather | 5 | 0.3499 | 0.2114 | — |
+| Traffic | 8 | 0.3402 | 0.3384 | — |
+
+LO 测试段内部可以用二维仿射平面较好拟合，训练平面投影到测试段的误差明显更高。训练末段更接近测试段，训练子空间外的均值漂移只有 0.0080。结果支持随时间变化的场形状是迁移困难的一个来源。KS 和 Cylinder 没有同样强的差异。以上诊断不决定本征维度，也不把测试段拟合结果用于模型训练。
+
 ## 运行设置
 
 每项实验用独立的标签保存到本目录的 out 下。PyTorch 模型文件、数据和逐批日志均留在运行目录。
@@ -873,6 +977,58 @@ python ks_switch.py evF/ks --source ../.. --refit
 python kernel_floor.py kernelF circle lo ks cylinder $series --source ../..
 python connected_report.py
 python plot_connected.py
+```
+
+### 固定门控的割线和过渡检查
+
+先运行上节连通目标实验。下列命令使用 grow 权重，`series` 仍为 11 组时间序列。每一轮拟合只读取训练样本。
+
+```bash
+for i in ks 3 0 1 2; do
+  name=lorenz
+  if [ "$i" = ks ]; then name=ks; fi
+  src="fitF/$i/grow"
+  for mode in mean focus bridge; do
+    python guard.py "$name" "guardG/$i/$mode" "$src" "$mode" --source ../..
+  done
+  python guard_check.py "$name" "guardG/$i" "$src" --bounded --sample --source ../..
+  for mode in inverse normal; do
+    python guard.py "$name" "normalG/$i/$mode" "$src" "$mode" --source ../..
+  done
+  python guard_check.py "$name" "normalG/$i" "$src" --modes inverse normal --sample --source ../..
+  python held_pairs.py "$name" "normalG/$i" "guardG/$i/bridge" --modes inverse normal --source ../..
+  for stage in projectG combinedG; do
+    base="guardG/$i/bridge"
+    modes="clean noisy"
+    pairs="bridge clean noisy"
+    if [ "$stage" = combinedG ]; then
+      base="normalG/$i/normal"
+      modes=clean
+      pairs=clean
+    fi
+    python project_last.py "$name" "$stage/$i" "$base" --source ../..
+    python held_pairs.py "$name" "$stage/$i" "$base" --modes $pairs --source ../..
+    python guard_check.py "$name" "$stage/$i" "$base" --modes $modes --sample --source ../..
+  done
+  python direction_probe.py "$name" "projectG/$i" "guardG/$i/bridge" --source ../..
+done
+python held_pairs.py lorenz guardG/3 guardG/3/bridge --modes mean_bounded bridge_bounded
+for seed in 2 3 4 5; do
+  folder="repG/$seed"
+  for mode in bridge normal; do
+    python guard.py ks "$folder/$mode" fitF/ks/grow "$mode" --seed "$seed" --source ../..
+  done
+  python held_pairs.py ks "$folder" "$folder/bridge" --modes bridge normal --source ../..
+  python guard_check.py ks "$folder" fitF/ks/grow --modes bridge normal --sample --source ../..
+  out="combinedG/s$seed"
+  python project_last.py ks "$out" "$folder/normal" --source ../..
+  python held_pairs.py ks "$out" "$folder/normal" --modes clean --source ../..
+  python guard_check.py ks "$out" "$folder/normal" --modes clean --sample --source ../..
+done
+python ks_suffix.py combinedG --source ../..
+python subspace_shift.py shiftG ks lo cylinder $series --source ../..
+python guard_report.py
+python plot_guard.py
 ```
 
 ### 特征混合辅助项对照
