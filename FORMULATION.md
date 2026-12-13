@@ -102,8 +102,7 @@ $$
 
 $$
 J_k^{\mathcal M}(x)
-=
-D\phi_k(x)B_x
+= D\phi_k(x)B_x
 \in\mathbb R^{d\times d}
 $$
 
