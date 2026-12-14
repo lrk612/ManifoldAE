@@ -105,11 +105,13 @@ def inputs(name,device,seed):
 
 
 @torch.no_grad()
-def run(name,cfg):
+def run(name,cfg,builder=None):
     dest = OUT/cfg.tag/str(cfg.seed)/name
     dest.mkdir(parents=True,exist_ok=False)
     net,x,_,_,ts = inputs(name,cfg.device,cfg.seed)
-    if cfg.observed:
+    if builder is not None:
+        models,records = builder(net,x)
+    elif cfg.observed:
         from observed_step import variants as update
         models,records = update(net,x)
     else:
@@ -143,15 +145,19 @@ def run(name,cfg):
     table(dest/'metrics.csv',rows)
 
 
-if __name__=='__main__':
+def main(builder=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('tag')
     p.add_argument('names',nargs='+',choices=SHAPES)
     p.add_argument('--device',default='cuda')
     p.add_argument('--seed',type=int,default=1)
     p.add_argument('--size',type=int,default=64)
-    p.add_argument('--observed',action='store_true')
+    p.add_argument('--observed',action='store_true',default=builder is not None)
     cfg = p.parse_args()
     torch.set_num_threads(1)
     for name in cfg.names:
-        run(name,cfg)
+        run(name,cfg,builder)
+
+
+if __name__=='__main__':
+    main()

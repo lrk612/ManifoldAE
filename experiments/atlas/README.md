@@ -2158,6 +2158,83 @@ LO 的 2,000 帧中，在每一帧上选误差最小的专家也没有一帧达�
 
 [场和时间序列完整指标](results/observed_transfer.csv) · [每位专家的训练筛选](results/observed_guard.csv)
 
+### 从训练轨迹选步长，检查切换位置和导数
+
+**单独校正坐标的收益最稳定。** 以原权重 initial 为起点，base 沿用 raw_safe 的单步坐标校正。14 个权重与留出集组合的 Soft、Hard 重建均改善，相对降幅中位数为 3.89% 和 3.38%。测试点之间、训练与测试点之间的割线超限数均未增加，但最坏一阶换图误差仍有 5 组上升。
+
+KS 两套权重各测主轨迹、扰动轨迹和补充窗口。补充窗口来自验证与测试分界处原先未纳入任一侧的 10 段完整扰动，每段 21 帧，每套权重只有 4 次切换。Lorenz K8、K23 各测 20261218、20261225、20270118、20270125 四个初值种子。每个种子有 10 条轨迹，共 20,000 帧。所有模型用 $d=2$，同一留出集复用相同观测和门控。14 组共享权重或轨迹，不能当作 14 次独立训练。
+
+#### 只用训练轨迹校准逆映射
+
+固定已训练的扩散模型、专家、坐标校正和门控。在 KS 训练主轨迹的前 1,969 帧与后 1,970 帧之间切分，扰动窗口按完整的 30 步积分区间归入一侧。横跨切点的 10 段只用于最终拟合。Lorenz 按完整轨迹分为前八条和后八条。仅对新增的解码残差做交叉拟合，每次用一半拟合，在另一半统计。最终使用全部训练数据拟合一次并套用已选步长。
+
+原重建残差为 $r$，拟合得到的修正向量为 $\delta$。least 对每个专家合并两折，取使 $\sum\|r+a\delta\|^2$ 最小的 $a\in[0,1]$。screen 对同一专家再加两类限制。
+
+- 原先通过的域内点对保持 $\|\Delta r+a\Delta\delta\|<\|\Delta x\|$。原先通过的可见 Hermite 交接点按两侧分别保持重建误差不超过 $0.05R$。两者共同给出步长上界。
+- 对全步能修复的交接侧，取所需步长的最大值为下界。上界需要留余量时乘 0.999。下界超过安全上界时优先保留上界。shared 将全部专家的统计量合并为一个步长。
+
+noise_cov 使用协方差约束下的完整拟合。39 个专家中有 5 个出现上下界冲突。以 Lorenz K23 的专家 15 为例，修复交接需要至少 0.48259，保留已通过的约束只允许到 0.01154。最终取 0.01152。这里的上下界描述两折拟合结果，不能保证全量拟合后仍成立。
+
+| 变动 | Soft 重建改善 | Hard 重建改善 | 测试割线超限增加 | 训练与测试间超限增加 | 最大一阶误差上升 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| initial → base | 14 | 14 | 0 | 0 | 5 |
+| base → noise_cov | 11 | 12 | 10 | 12 | 12 |
+| base → screen | 14 | 14 | 4 | 3 | 7 |
+| base → tangent | 6 | 8 | 10 | 12 | 12 |
+| base → screen_c1 | 10 | 14 | 4 | 3 | 8 |
+
+每列分母均为 14。screen 相对 base 的 Soft 重建误差降幅中位数为 1.34%，最小仅 0.0027%。割线超限表示无法由该点对上的残差界排除坐标碰撞，不等于已经观测到碰撞。
+
+#### 交接约束的作用
+
+在训练轨迹每次切换的两个端点双向计算。固定源专家的重建 $y=\psi_i(z_i)$ 与切向矩阵 $T=D\psi_i(z_i)$，记目标专家的重建为 $F_j=\psi_j\circ\phi_j$。transfer 只加下式第一项，tangent 加两项，screen_c1 再对 tangent 单独做两折校准。
+
+$$
+4\|F_j(y)-y\|^2+4(0.025R)^2\frac{\|(DF_j(y)-I)T\|_F^2}{\|T\|_F^2}.
+$$
+
+目标专家拟合时源端固定，评测时所有逆映射同时更新。下表比较 **base → noise_cov → screen**。KS 用 428 段扰动，Lorenz 用两个新增初值种子，计数求和，导数取最大值。端点检查用相邻观测，交接检查用 Hermite 插值上的可见门控等分点。分母差异来自第三位专家在等分点占优。
+
+| 权重 | 端点失败 / 切换 | 交接失败 / 可见交接 | 测试割线超限 | 训练与测试间超限 | 最大一阶误差 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| KS 1 | 2 → 1 → 2 / 144 | 2 → 1 → 2 / 143 | 3366 → 3196 → 3364 | 1266 → 1350 → 1266 | 1.249 → 4.788 → 1.246 |
+| KS 2 | 3 → 1 → 2 / 144 | 1 → 1 → 1 / 143 | 3069 → 2893 → 3069 | 1161 → 1315 → 1161 | 0.807 → 7.682 → 0.807 |
+| Lorenz K8 | 1 → 1 → 1 / 2373 | 1 → 1 → 1 / 2368 | 0 → 69 → 4 | 0 → 32 → 2 | 0.396 → 0.340 → 0.321 |
+| Lorenz K23 | 31 → 12 → 31 / 3860 | 4 → 0 → 3 / 3781 | 1 → 37 → 1 | 0 → 21 → 0 | 0.552 → 0.577 → 0.540 |
+
+KS 的最坏点集中在同一个反例。两组权重的 noise_cov 都在扰动轨迹 336、第 17 帧、专家 3 到 1 达到最大一阶误差。固定同一帧和方向，对应值从 0.866 到 4.788、从 0.629 到 7.683。依次替换源导数、源重建位置和目标映射，再计入归一化分母的变化。位置项分别贡献 +4.208、+7.347。这个分解依赖替换顺序，只解释图中这些峰值。tangent 在两组的最大误差仍有 4.919 和 3.152。
+
+![KS 交接处最大一阶误差的同点分解](results/scale_changes.png)
+
+#### 固定权重的配对采样
+
+噪声种子为 9201 至 9204，每格是四次采样的均值，顺序为 Soft / Hard。各方法用同一初始噪声和 100 步采样。Soft 逐专家解码后再按门控权重求和。
+
+| 权重 | initial | base | noise_cov | screen |
+| --- | ---: | ---: | ---: | ---: |
+| KS 1 | 0.18656 / 0.18626 | 0.18763 / 0.18777 | 0.17790 / 0.17835 | 0.18744 / 0.18767 |
+| KS 2 | 0.21229 / 0.21643 | 0.21392 / 0.21824 | 0.20426 / 0.20899 | 0.21374 / 0.21825 |
+| Lorenz K8 | 0.14281 / 0.14509 | 0.12630 / 0.12812 | 0.12668 / 0.12849 | 0.12653 / 0.12834 |
+| Lorenz K23 | 0.13317 / 0.13194 | 0.12417 / 0.12254 | 0.12400 / 0.12248 | 0.12409 / 0.12257 |
+
+noise_cov 相对 initial 在两种模式均为 16/16 改善。相对 base 各为 12/16，Lorenz K8 四次均小幅退化。
+
+#### 以邻域割线估计坐标校正方向
+
+只改变单步坐标校正中使用的解码导数。取专家训练坐标协方差的对称平方根 $S$，白化空间第 $d+1$ 近邻距离的中位数为 $h$，不含自身。令 $L=hS$，以列向量 $L_i$ 计算
+
+$$
+B(z)=\frac{1}{2}\big[\psi(z+L_i)-\psi(z-L_i)\big]_{i=1}^d L^{-1}.
+$$
+
+chord 只换方向并用相同训练规则选步长。chord_cov 和 chord_c1 在新坐标上分别重新拟合 noise_cov 和 tangent。评测时对实际坐标映射求导。原生单精度下，56 项端点校验中有 18 项超过 $2\times10^{-7}$ 的精度容差。保持拟合系数不变，只将割线求差和矩阵乘法所在的方向计算升为双精度，最大偏差从 $7.48\times10^{-5}$ 降到 $6.96\times10^{-8}$ 以内，全部通过。chord_cov 的两组 KS 最大一阶误差仍有 4.796 和 7.372。生成对照 BS 保留原生精度，只用 9201、9202 两个种子。
+
+Circle、Sphere、Torus、Möbius、Klein 各测三个种子，每次用 4,096 个独立网格点。base、chord、chord_cov 三种方法的训练、测试、交叉割线均无超限。chord_cov 相比 chord 在 15 组中有 14 组法向误差均方根下降，但有向换图越域从 7/5282 增至 92/5282。有三重交叠的 12 组中，三重换图一阶误差的最大值和第 95 百分位均上升。仅凭重建或单图检查无法判断多图相容。
+
+[两折统计](results/scale_folds.csv) · [专家步长](results/scale_scales.csv) · [全量拟合](results/scale_fit.csv) · [留出结果](results/scale_scores.csv) · [点对检查](results/scale_charts.csv) · [交接检查](results/scale_boundary.csv) · [配对采样](results/scale_draws.csv) · [同点分解](results/scale_changes.csv)
+
+[割线方向](results/chord_step.csv) · [解码拟合](results/chord_fit.csv) · [精度检查](results/chord_precision.csv) · [留出结果](results/chord_scores.csv) · [逐图检查](results/chord_charts.csv) · [切换](results/chord_boundary.csv) · [采样](results/chord_draws.csv) · [解析网格](results/chord_mesh.csv) · [网格拟合](results/chord_mesh_fit.csv)
+
 ## 运行设置
 
 每项实验用独立的标签保存到本目录的 out 下。PyTorch 模型文件、数据和逐批日志均留在运行目录。
@@ -2935,6 +3012,53 @@ python observed_transfer_report.py
 python refit_report.py
 python plot_direction.py
 python plot_refit.py
+```
+
+### 训练步长与交接导数对照
+
+沿用前节四套起始权重和解析网格的三个种子。source 指向具有相同数据和归一化文件的仓库根目录。BK 保存拟合系数与训练数据、权重的摘要。BP 独立拟合用于确认两折统计和最终拟合可重复。BQ、BR 与 BU、BV 的区别只在拟合完成后的方向计算精度。
+
+```bash
+set -e
+source=../..
+for id in ks ksd l8 l23; do
+  case "$id" in
+    ks)  name=ks; start=combinedG/ks/clean ;;
+    ksd) name=ks; start=encodeI/ks/derivative ;;
+    l8)  name=lorenz; start=combinedG/3/clean ;;
+    l23) name=lorenz; start=combinedG/1/clean ;;
+  esac
+  args=("$start" --source "$source")
+  for study in BK BP; do
+    python scale_fit.py "$name" "study$study/$id" "${args[@]}"
+  done
+  for key in fit scales folds; do
+    cmp "out/studyBK/$id/$key.csv" "out/studyBP/$id/$key.csv"
+  done
+  evaluate() {
+    local script=$1 study=$2
+    shift 2
+    python "$script.py" "studyBK/$id" "$name" "study$study/$id" "${args[@]}" "$@"
+  }
+  evaluate scale_eval BL --seeds 20261218 20261225
+  evaluate scale_eval BM --fresh --seeds 20270118 20270125
+  evaluate scale_eval BN --sample --seeds 9201 9202 9203 9204
+  if [ "$name" = ks ]; then evaluate scale_eval BO --explain; fi
+  evaluate chord_fit BQ --seeds 20261218 20261225
+  evaluate chord_fit BR --fresh --seeds 20270118 20270125
+  evaluate chord_fit BS --sample --seeds 9201 9202
+  evaluate chord_fit BU --precise --seeds 20261218 20261225
+  evaluate chord_fit BV --precise --fresh --seeds 20270118 20270125
+done
+for seed in 1 4 5; do
+  python chord_mesh.py studyBT circle sphere torus klein mobius --seed "$seed"
+done
+python scale_train_report.py
+python scale_report.py
+python scale_shift_report.py
+python plot_shift.py
+python chord_frame_report.py
+python chord_mesh_report.py
 ```
 
 ### 特征混合辅助项对照
