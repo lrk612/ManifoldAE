@@ -2822,6 +2822,116 @@ $R_x$ 是归一化所用的训练参考半径。对真实采样点，枚举所�
 
 [留出测试](results/landing_series_scores.csv) · [训练拟合](results/landing_series_fit.csv) · [起点核验](results/landing_series_guard.csv)
 
+### 调整图内坐标能否同时改善交接和单射性
+
+固定门控、图域余量阈值、原解码器和每位专家的 $d$ 维瓶颈。以观测修正后的 `base` 为起点，改变专家编码输出 $z$。每次预测仍先独立解码，再在观测空间做 Soft 加权。KS 使用同一批轨迹上的两套权重，Lorenz 使用 $K=8,23$ 的两套权重，四组均为 $d=2$。
+
+#### 区分坐标压缩和重建割线超限
+
+设某图的训练观测均方根半径为 $R_k$，对应的训练坐标协方差为 $C_k$，二者都按该图的训练支持点数归一化。测试点对的相对距离定义为
+
+$$
+a_{uv}=\frac{R_k}{\|x_u-x_v\|}
+\sqrt{\frac{(z_u-z_v)^\top C_k^{-1}(z_u-z_v)}{d}} .
+$$
+
+用训练坐标的薄 SVD 计算。训练坐标缺秩时直接报告错误。只要 $C_k$ 可逆，任意固定可逆仿射换基都不会改变该值。比较修正前后时沿用基线的坐标单位。用 $a_{uv}<0.1$ 标记强压缩，用 $a_{uv}\le10^{-10}$ 记录数值接近重合的点对。这两个阈值只作诊断。另一项独立的统计是 $\|\Delta(y-x)\|\ge\|\Delta x\|$，即残差割线超限。即使低维坐标和解码都没有重合，方向偏转或过度放大仍可能导致超限。
+
+| 基线 | 割线超限 | 强压缩 | 两者同时发生 | 同时超限且 $a_{uv}<0.01$ |
+| --- | ---: | ---: | ---: | ---: |
+| KS 第一套，扰动轨迹 | 3,366 | 312 | 102 | 2 |
+| KS 第二套，扰动轨迹 | 3,069 | 328 | 40 | 1 |
+| Lorenz K8，20270418 和 20270425 | 0 | 250 | 0 | 0 |
+| Lorenz K23，20270418 和 20270425 | 5 | 356 | 5 | 2 |
+| Lorenz K23，20270321 | 122 | 137 | 0 | 0 |
+
+**固定模型的压缩与超限关系随轨迹改变。** K23 在一组初值上 5 条超限割线全部强压缩，在另一组上 122 条超限割线却无一强压缩。整个基线探针都未触发数值重合阈值。该结果只涉及采到的有限点对。
+
+**只在已知交接位置做的诊断**　令 $\delta=s_i-s_j$，$B=D\psi_i(z_i)$，$Q$ 是 $B$ 的正交列基。在可见交接点 $x$ 上，$\delta(x)=0$，但 $y=\psi_i(z_i)$ 未必满足同样的等式。将 $\nabla\delta(y)$ 投到 $Q$ 张成的切平面，求使线性化分差回到 $\delta(x)$ 的最短观测位移，再回到坐标空间更新。最后用实际解码器、完整门控和重建误差重新判定。这里使用了交接专家对，只用于诊断，线性化的一步解不构成理论上限。
+
+KS 两套扰动测试各有 286 个有向交接，均修复了 65 个失败中的 53 个，没有新增失败。Lorenz 20270418 和 20270425 合计修复 294 个方向，新增 4 个失败，原有 799 个失败中有 45 个方向的投影梯度长度低于原长度的 10%。
+
+[坐标距离](results/latent_codes.csv) · [切平面诊断](results/latent_tangent.csv)
+
+#### 推理时用门控分差校正坐标
+
+不知道交接位置或专家对时，对所有专家分差加权。设 $s$ 为当前输入的原始打分，$\delta=s-s(y)$，$J=D_z(s\circ\psi_i)$，$r=x_t/t-y$。在重建点 $y$ 上按干净时刻 $0.99$ 求打分和导数。令 $p=\mathrm{softmax}(s/0.5)$，$V_p(v)=\sum_{a<b}p_a p_b(v_a-v_b)^2$。该权重只用于坐标校正，路由和最终混合不变。设 $R$ 为训练参考半径，$u$ 为待求的坐标改变量，求解
+
+$$
+\min_u\ \|Bu-\gamma r\|^2+(\lambda\,0.05R)^2V_p(Ju-\delta)
++\left(0.01\,\mathrm{tr}(B^\top B)/d+10^{-12}\right)\|u\|^2 .
+$$
+
+`second`、`score`、`mild`、`both` 的 $(\gamma,\lambda)$ 分别为 $(1,0),(0,1),(1,0.25),(1,1)$。`score` 用第一项惩罚偏离原坐标引起的观测变化。求得的 $u$ 除以 $\sqrt{1+\|Bu\|^2/(0.05R)^2}$，再乘原有的噪声衰减。所有运算只依赖当前扩散输入、时间与冻结模型。
+
+#### 从训练轨迹学习平滑改变量
+
+逐点求解允许相邻样本取相差很大的步长。第二组对照改为每图学习同一个坐标函数 $u(x)=Wk(x)$，其中 $k$ 是以训练观测为中心的高斯核特征。中心最多 64 个，从观测中按最远点选取。这样即使原坐标压缩了两个不同观测，修正项也能区分它们。推理使用 $x_t/t$，改变量仍按时间衰减。原始观测不会传给解码器。
+
+- `fit` 和 `carry` 分别取 $(1,0)$ 和 $(1,1)$，在去重的训练观测与可见交接点上求解同一个 $W$。用 $\eta\,\mathrm{tr}(W^\top \bar G W K)$ 代替逐点阻尼，其中 $\bar G$ 是 $B^\top B$ 的样本平均，$K$ 是中心核矩阵，$\eta$ 取训练观测核设计矩阵各列平方和均值的 0.01 倍。该惩罚以解码后的位移量度坐标改动。
+- `guard` 从 `carry` 出发，在上述二次型的度量下依次线性化点误差、割线和图域余量约束。令 $A$ 为一批约束对 $W$ 的导数，$LL^\top$ 为拟合目标一半的 Hessian，在 $AL^{-\top}$ 上做与前节相同的带松弛非负对偶求解。拟合时为原先合格的条件预留原余量的 25%，最多迭代 16 次。只在优化阶段限制候选点对数。
+- `retain` 从整步到 $2^{-12}$ 逐次减半，要求训练均方误差不升且逐条保留已通过的点、同图割线与共享域条件。无合格步长时退回原编码。保存系数后独立复算全部训练点对。
+- `half`、`sum` 和 `limited` 把 `second` 的改变量分别与半步 `guard`、整步 `guard` 和 `retain` 相加。两项从同一原始坐标计算。相加后需重新评估，不能继承 `retain` 单独的训练检查结论。
+
+39 张图上，训练割线超限由 52,405 变为 `fit` 的 57,308、`carry` 的 85,918、`guard` 的 47,211 和 `retain` 的 51,060。其中 `guard` 仍新增 32 条超限。`retain` 没有新增训练失败，但只有 10 张图用满整步，1 张图退回零步。其净修复的 1,345 条割线全部来自 KS。
+
+[逐点重建](results/junction_scores.csv) · [有向交接](results/junction_claims.csv) · [逐图割线](results/junction_charts.csv) · [两侧误差与导数](results/junction_ties.csv) · [生成](results/junction_draws.csv)
+
+[平滑拟合与训练检查](results/code_transport_fit.csv) · [重建](results/code_transport_scores.csv) · [有向交接](results/code_transport_claims.csv) · [逐图割线](results/code_transport_charts.csv) · [两侧误差与导数](results/code_transport_ties.csv) · [生成](results/code_transport_draws.csv)
+
+#### 留出轨迹、生成与解析图域
+
+![KS 两套权重和 Lorenz 两种专家数上的有向交接、图内割线、重建与生成](results/code_transport.png)
+
+KS 取扰动轨迹，Lorenz 取 20270502、20270509，颜色只和同列基线比较。生成列用相同初始噪声的 9301 至 9304，四套权重各四个种子。`half` 在这四组上的有向交接失败和 Soft 重建均减少。KS 两套模型的割线超限分别减少 456、155 条，但其中分别有 802、804 条原本合格的点对新超限。KS 主轨迹的两个基线都没有超限，组合后均有 6 条。生成方面，`half` 的 Soft W1 在 16 组中有 11 组降低，均值从 0.156979 降至 0.154960，略高于只做重建投影的 0.154901。
+
+Lorenz 的 20270418 和 20270425 上，`both` 把有向交接失败从 799 降到 649，但割线超限从 5 增至 807。`guard` 对应为 697 和 15。固定组合后，另取 20270516、20270523 两组初值，合计 11,986 个有向交接。结果如下。
+
+| 方案 | 失败 / 修复 / 新增 | K8 割线超限 | K23 割线超限 | K8 Soft | K23 Soft |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| base | 791 / 0 / 0 | 0 | 2 | 0.007362 | 0.007693 |
+| second | 791 / 1 / 1 | 0 | 1 | 0.007355 | 0.007674 |
+| half | 737 / 54 / 0 | 0 | 5 | 0.007352 | 0.007672 |
+| sum | 681 / 110 / 0 | 2 | 15 | 0.007365 | 0.007693 |
+| limited | 788 / 3 / 0 | 0 | 3 | 0.007354 | 0.007672 |
+
+[组合重建](results/joined_scores.csv) · [有向交接](results/joined_claims.csv) · [逐图割线](results/joined_charts.csv) · [两侧误差与导数](results/joined_ties.csv) · [生成](results/joined_draws.csv)
+
+Circle、Sphere、Torus、Möbius 和 Klein 各取 1、4、5 三个种子，在每组 4,096 点的独立解析网格上评估 `base` 和前两组共八种修正。九种方案均无网格内割线超限或单图切向误差超限。`both` 的越域次数从 7/5,282 降到 5/5,282，最坏往返导数误差从 0.3881 降至 0.1098。`guard` 仍有 7 次越域。这里没有评估三个相加方案。四批共 395 条打分记录的 Soft 独立解码核验，干净输入差为零，带噪最大绝对差小于 $9.54\times 10^{-7}$。
+
+[解析网格](results/code_transport_mesh.csv) · [网格拟合](results/code_transport_mesh_fit.csv)
+
+### 采样帧之间的图内坐标碰撞
+
+**Lorenz 上即使离散帧的割线检验全部通过，两帧之间也能出现数值上重合的坐标。** 初值种子 20270502 的 K8 基线在全部测试帧上没有发现同图割线超限。专家 7 却把两条轨迹的不同状态映到了同一二维坐标附近。
+
+![两条 Lorenz 轨迹的不同观测在专家 7 的二维坐标内相交](results/flow_witness.png)
+
+轨迹和帧均从 0 编号。第 0 条轨迹在第 1,218 帧之后 0.707336 个采样间隔，第 3 条在第 226 帧之后 0.701317 个间隔。两段各检查 101 个等距时间点和一个求交点，均首选专家 7。左图的投影保留两点完整的归一化距离。右图以交点为原点旋转坐标，再将纵坐标放大 48 倍。交点的判定使用原始二维坐标。
+
+| 局部重新积分的检查项 | 数值 |
+| --- | ---: |
+| 64 维观测归一化距离 | 0.03480870 |
+| 两点的共同坐标（约） | (−0.425156, 0.528455) |
+| 两个二维坐标的距离 | $1.24\times10^{-16}$ |
+| 两次解码的归一化距离 | $9.63\times10^{-17}$ |
+| 两点各自的重建误差 | 0.017920 / 0.016915 |
+| 两条编码速度夹角的正弦绝对值 | 0.01536 |
+
+**为什么 0.05 的重建门槛看不出来？** 若两个状态相距 $L$，经过同一专家后解码结果相距 $\delta$，由三角不等式至少一个点的重建误差不小于 $(L-\delta)/2$。此例下界只有约 0.01740，两次重建都能通过。五种方案在这一对时间区间内均找到同图交点，具体时刻略有移动。
+
+#### 检查方法和适用范围
+
+1. 对五种方案 `base`、`second`、`half`、`sum`、`limited`，取同一测试划分上同图超限点对的并集。每对点各取前后相邻的轨迹段，去掉重复组合、共享端点和跨轨迹边界的线段。五种方案检查相同的候选段。因此基线自身即使没有超限，也能借其他方案暴露的候选检查基线。候选仅在模型冻结后用于查找反例。
+2. 用两条编码弦在内点的横截交叉初始化。分别对直线和 Hermite 观测插值使用实际编码器，以双精度和方向导数迭代求两个时间分数。要求两点都在同一个候选图内、观测归一化距离超过 $10^{-5}$、训练白化后的坐标差小于 $10^{-9}$、归一化速度夹角的正弦绝对值超过 $10^{-4}$。每个段对在每种插值下最多计一个交点。
+3. KS 扰动轨迹两套基线分别有 50 和 41 个段对在两种插值下均检出交点。`half` 对应 43 和 41。KS 这里只验证插值，不能推断真实连续演化一定经过这些状态。
+4. Lorenz 取 20270321、20270502、20270516、20270523。对每个有候选的模型、初值组、专家和方案组合，选两种插值都检出且 Hermite 观测距离最大的一对。只在评测阶段用原方程与固定的训练归一化、投影复核。先按原 DOP853 容差用连续输出重新求交，再从每段左端数值状态出发，在 0.01 的区间内以最大步长 0.001 和更严格的容差重新积分求交。
+5. 两次复核均要求实际编码距离小于 $10^{-10}$、归一化解码距离小于 $10^{-8}$，并重查图域、观测间距、横截性和区间内点条件。59 个选中案例均通过，两次计算的观测距离差最大为 $2.92\times10^{-10}$ 以内。29 个案例中两点均首选该图，其中 25 个两侧重建均通过。基线单独占 10 个案例，其中 5 个同时满足首选和两侧重建条件。
+
+同一段可能被多种方案重复选中。这里报告的是定向搜索找到的数值反例，不能估计自然发生率。两种积分共享左端数值轨迹，未给出区间算术证明。Lorenz 吸引子也不能直接假设为光滑二维流形。这个结果揭示了在当前 $d=2$ 表征中，仅靠离散割线、重建误差或平滑小步校正无法排除同图多对一。
+
+[段对搜索](results/intersections.csv) · [连续轨迹复核](results/flow_witness.csv) · [图中两段轨迹](results/flow_segments.csv)
+
 ## 运行设置
 
 每项实验用独立的标签保存到本目录的 out 下。PyTorch 模型文件、数据和逐批日志均留在运行目录。
@@ -3891,6 +4001,59 @@ python landing_series.py studyFW sdwpf traffic ettm1 solar ausgrid camel etth1 p
 python landing_report.py
 python landing_series_report.py
 python plot_landing.py
+```
+
+### 坐标修正、组合和连续时间复核
+
+沿用交接位置实验中的四套基线。`studyBK` 存放原始权重指纹和步长，`studyGB` 只拟合一次，后续从这里加载同一组系数。解析网格的训练输入只用观测，轨迹求交和 ODE 复核在拟合后单独进行。
+
+```bash
+set -e
+source=../..
+for id in ks ksd l8 l23; do
+  case "$id" in
+    ks)  name=ks; start=combinedG/ks/clean ;;
+    ksd) name=ks; start=encodeI/ks/derivative ;;
+    l8)  name=lorenz; start=combinedG/3/clean ;;
+    l23) name=lorenz; start=combinedG/1/clean ;;
+  esac
+  run_chart() {
+    local entry=$1 job=$2
+    shift 2
+    python "$entry.py" "studyBK/$id" "$name" "study$job/$id" "$start" --source "$source" "$@"
+  }
+  run_chart latent_probe FX --seeds 20270418 20270425 20270321 20270502 20270509
+  run_chart transport_run GB
+  for entry in junction_eval transport_run joined_step; do
+    saved=(--weights "studyGB/$id")
+    case "$entry" in
+      junction_eval) jobs=(FY GA FZ); saved=() ;;
+      transport_run) jobs=(GC GE GD) ;;
+      joined_step) jobs=(GG GH GI) ;;
+    esac
+    run_chart "$entry" "${jobs[0]}" "${saved[@]}" --seeds 20270418 20270425
+    run_chart "$entry" "${jobs[1]}" "${saved[@]}" --fresh --seeds 20270321 20270502 20270509
+    run_chart "$entry" "${jobs[2]}" "${saved[@]}" --sample --seeds 9301 9302 9303 9304
+  done
+  if [[ "$name" == lorenz ]]; then
+    run_chart joined_step GJ "${saved[@]}" --fresh --seeds 20270516 20270523
+  fi
+  run_chart crossing_probe GK "${saved[@]}" --seeds 20270321 20270502 20270516 20270523
+  if [[ "$name" == lorenz ]]; then
+    run_chart flow_witness GL "${saved[@]}"
+  fi
+  if [[ "$id" == l8 ]]; then
+    run_chart flow_segments GM
+  fi
+done
+for seed in 1 4 5; do
+  python transport_mesh.py studyGF circle sphere torus klein mobius --seed "$seed"
+done
+python latent_report.py
+python code_transport_report.py
+python flow_witness_report.py
+python plot_code_transport.py
+python plot_flow_witness.py
 ```
 
 ### 特征混合辅助项对照
