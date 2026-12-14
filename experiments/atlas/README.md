@@ -2388,6 +2388,187 @@ $\lambda$ 和 $\eta$ 分别取对应矩阵对角均值的 1%，对角均值下�
 
 [训练约束](results/gate_direction_fit.csv) · [轨迹](results/gate_direction_scores.csv) · [逐图准入](results/gate_direction_charts.csv) · [有向重叠](results/gate_direction_overlap.csv) · [交接](results/gate_direction_boundary.csv) · [精度](results/gate_direction_precision.csv) · [生成](results/gate_direction_draws.csv) · [网格训练](results/gate_direction_mesh_fit.csv) · [网格测试](results/gate_direction_mesh.csv)
 
+### 有界的解码修正能保证什么
+
+固定门控与本征维度。KS 两套权重均为 $K=4,d=2$，Lorenz 两套为 $K=8,23$ 且 $d=2$。沿用原来经过训练集检查的观测投影一步作为 base。每个专家先给出坐标 $z=\phi_k(x)$，再单独解码 $y=\psi_k(z)$。Soft 只在各专家输出到观测空间后加权。校准时只用训练数据，门控余量 $m_j=0.5+s_j-\max_i s_i$ 为正的样本属于图 $j$。
+
+先检查同一张图的坐标回代 $g=\phi_k\circ\psi_k$。从 $u_0=z$ 出发，以 $z+u_r-g(u_r)$ 为下一步，沿用前节的大位移平滑限制。零步、一步、两步时，39 张图在原始训练支持集上回代导数相对恒等映射的最大谱范数偏差从 0.721 降至 0.183、0.0658。但留出集 12,028 个有向重叠样本的越域次数为 1,698、1,691、1,691，通过原训练准入的图从 39 张减到 38、37 张。同图回代与跨图相容是两个独立的检验。
+
+[回代训练](results/return_tracks_fit.csv) · [逐图](results/return_tracks_charts.csv) · [轨迹](results/return_tracks_scores.csv) · [交接](results/return_tracks_boundary.csv) · [重叠](results/return_tracks_overlap.csv) · [训练复核](results/return_tracks_audit.csv) · [生成](results/return_tracks_draws.csv) · [精度](results/return_tracks_precision.csv)
+
+**对修正量加全局导数界。** KS 和 Lorenz 使用完整训练轨迹的去重观测。每张图单独用最远点法选至多 64 个中心 $C$，高斯核宽度 $\ell$ 取中心到第二近的其他中心的距离中位数。仅有两个中心时取两者距离，少于两个则保持原映射。记 $A=K(V,C)$，位移为 $f(v)=K(v,C)W$。
+
+$$
+K(a,b)=\exp\left(-\frac{\|a-b\|^2}{2\ell^2}\right),\qquad
+G=K(C,C)+10^{-8}I,\qquad
+H=A^\top A+\lambda G,\qquad
+W=H^{-1}A^\top R.
+$$
+
+$\lambda$ 为 $A^\top A$ 平均对角元素的 1%，取均值后先设下限 $10^{-8}$。比较三种拟合。
+
+| 代号 | 训练输入 $V$ | 目标 $R$ | 每张图的推理输出 |
+| --- | --- | --- | --- |
+| code | $g(z)$ | $z-g(z)$ | $\psi_k(z+f(z))$ |
+| field | $y$ | $x-y$ | $y+f(y)$ |
+| margin | $y$ | $x-y$，额外拟合门控梯度方向的残差 | $y+f(y)$ |
+
+margin 只在训练重叠中检查原先覆盖 $x$ 的图，含源图。若 $m_j(y)<m_j(x)/2$，取非零的单位余量梯度 $n_j$，给岭回归增加 $[n_j^\top(A_iW-R_i)]^2$。附加项共同权重为这些行的 $A_iH^{-1}A_i^\top$ 均值的倒数，均值下限 $10^{-8}$。这个损失不保证修正后的点留在重叠内。
+
+高斯核特征沿单位方向的导数范数为 $1/\ell$，可对核的两个参数分别沿该方向求导后令两点相同得到。由柯西不等式，$\|Df(v)\|_2\le L=\|G^{1/2}W\|_2/\ell$。若 $L>0.5$，将 $W$ 乘以 $0.5/L$。field 与 margin 分别有 12/39、16/39 张图触发缩放。由三角不等式，修正映射 $F=I+f$ 满足
+
+$$
+0.5\|a-b\|\le \|F(a)-F(b)\|\le 1.5\|a-b\|.
+$$
+
+给定任意 $w$，迭代 $v\mapsto w-f(v)$ 是压缩映射，故 $F(v)=w$ 有唯一解，且 $DF$ 处处可逆。**光滑微分同胚的结论只适用于这个附加映射。** 例如 field 无法分开原解码器已映到同一点的两个坐标。这一界也不保证图域拓扑、编码的单射性或跨图过渡相容。实际拟合用双精度，部署时跟随模型精度。
+
+[逐图拟合和缩放](results/bounded_fit.csv) · [训练复核](results/bounded_audit.csv) · [轨迹](results/bounded_scores.csv) · [逐图](results/bounded_charts.csv) · [交接](results/bounded_boundary.csv) · [重叠](results/bounded_overlap.csv) · [生成](results/bounded_draws.csv) · [精度](results/bounded_precision.csv)
+
+### 编码坐标与解码后的曲面是否匹配
+
+在原坐标上再做一次阻尼最小二乘。记 $Y$ 为当前完整的专家解码器，$B=DY(z)$。对 field 和 margin，使用修正后的切向导数 $B=(I+Df(y))D\psi_k(z)$。令 $r=x_t/t-Y(z)$，$R_x$ 为训练观测围绕均值的均方根半径。
+
+$$
+u=\left[B^\top B+\left(0.01\,\mathrm{tr}(B^\top B)/d+10^{-12}\right)I\right]^{-1}B^\top r,\qquad
+z'=z+w(t)\frac{u}{\sqrt{1+\|Bu\|^2/(0.05 R_x)^2}}.
+$$
+
+$w(t)$ 沿用第一步的噪声衰减，在 $t=0.99$ 为 1。观测只用于求坐标。解码器只接收 $d$ 维坐标。second、matched、aligned 分别在 base、field、margin 上增加这一步。
+
+**重建、割线与交接。** KS 表中只取扰动轨迹，Lorenz 取四组初值种子 20261218、20261225、20270218、20270225，重建按划分等权平均，失败按次数累加。割线超限检查同图不同观测上 $\|\Delta(y-x)\|\ge\|\Delta x\|$。端点失败指一次切换中两个专家在任一端点上的归一化误差超过 0.05。交接失败指在可见的 Hermite 插值交接点上任一专家的误差超过 0.05。未用训练准入结果过滤测试样本。
+
+| 系统 | 方案 | Soft 重建 | 测试割线超限 | 端点失败 | 交接失败 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| KS 1 | base | 0.011908 | 3,366 | 2 | 2 |
+| KS 1 | matched | 0.009185 | 2,285 | 3 | 3 |
+| KS 1 | aligned | 0.010185 | 2,792 | 1 | 1 |
+| KS 2 | base | 0.012175 | 3,069 | 3 | 1 |
+| KS 2 | matched | 0.009414 | 2,352 | 2 | 2 |
+| KS 2 | aligned | 0.010346 | 2,697 | 1 | 1 |
+| Lorenz K8 | base | 0.007427 | 0 | 7 | 6 |
+| Lorenz K8 | matched | 0.006447 | 0 | 10 | 7 |
+| Lorenz K8 | aligned | 0.007839 | 21 | 6 | 6 |
+| Lorenz K23 | base | 0.007775 | 4 | 62 | 12 |
+| Lorenz K23 | matched | 0.006788 | 14 | 151 | 52 |
+| Lorenz K23 | aligned | 0.007911 | 30 | 2 | 0 |
+
+K23 的 7,422 次切换中，631 次两端都在共同覆盖内，7,280 次找到可见交接点。aligned 剩余两次端点失败均发生在专家支持域外。KS 两套权重在主轨迹上的割线超限却都从 0 增到 matched 的 8 对，aligned 分别有 18、24 对。
+
+**哪些割线无法靠下一次有界输出修正消除？** 若 $\|\Delta(y-x)\|-0.5\|\Delta y\|\ge\|\Delta x\|$，由反三角不等式，再叠加一次 Lipschitz 常数不超过 0.5 的输出位移仍会超限。这个条件只针对保持当前坐标和图域的输出修正。KS 1 合并三个测试划分，得到下表。各列允许重合。
+
+| 方案 | 超限 | 超限且输出割线与输入点积非正 | 超限且输出长度小于输入的 10% | 一次有界修正仍会超限 |
+| --- | ---: | ---: | ---: | ---: |
+| base | 3,368 | 478 | 151 | 214 |
+| matched | 2,293 | 283 | 24 | 238 |
+| aligned | 2,810 | 289 | 19 | 248 |
+
+六种方案、四套权重的这些测试点对中，都没看到 $\|\Delta y\|\le 10^{-10}\|\Delta x\|$。割线超限意味着充分条件失效，不能由此断言发生了坐标碰撞。有限点对上没有观察到碰撞也无法证明连续域上的单射性。
+
+[割线分解](results/projected_secants.csv) · [训练复核](results/projected_audit.csv) · [轨迹](results/projected_scores.csv) · [逐图](results/projected_charts.csv) · [交接](results/projected_boundary.csv) · [重叠](results/projected_overlap.csv) · [生成](results/projected_draws.csv) · [精度](results/projected_precision.csv)
+
+### 只用训练数据逐图选择
+
+候选固定为 base、second、field、matched、margin、aligned。每张图只选一次。评测时不再按样本切换校准方法。四套权重的两次独立拟合逐图选择与拟合参数一致。
+
+- admit 要求原始训练集上至少 $d+1$ 个点以该专家为首选，支持域内重建误差不超过 $0.05R_x$，所有非退化割线都通过。KS、Lorenz 的训练准入集分别为 4,096、5,000 点。在合格方案中选择整份训练档案去重观测上的最低均方误差。
+- preserve 在此基础上要求逐图的均方误差、点误差超限数、割线超限数、有向越域数和交接失败数都不高于 base。点与割线检查包含训练轨迹上可见的交接点，越域只检查实际观测。依次优先减少交接失败、越域和均方误差。39 张图中 14 张选 matched、13 张选 aligned、6 张选 second、4 张保留 base、2 张选 field。
+
+训练档案中 preserve 把割线超限从 52,405 降到 50,797，仍有 2,331 对新增超限。**约束的是每张图的总数，单个点对可能变差。**
+
+| 方案 | 原训练集准入 / 39 | 留出越域 / 12,028 | 修复 | 新增 | 生成 Soft W1 | 生成 Hard W1 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| base | 39 | 1,698 | 0 | 0 | 0.15698 | 0.15886 |
+| field | 31 | 1,536 | 258 | 96 | 0.15761 | 0.15964 |
+| margin | 31 | 1,342 | 373 | 17 | 0.15846 | 0.16053 |
+| second | 37 | 1,706 | 7 | 15 | 0.15490 | 0.15689 |
+| matched | 33 | 1,531 | 275 | 108 | 0.15542 | 0.15759 |
+| aligned | 33 | 1,432 | 302 | 36 | 0.15600 | 0.15812 |
+| admit | 39 | 1,521 | 240 | 63 | 0.15521 | 0.15732 |
+| preserve | 39 | 1,602 | 157 | 61 | 0.15505 | 0.15696 |
+
+有向重叠检查沿用 KS 三个划分和 Lorenz 的 20270218、20270225。生成距离汇总四套权重各四个配对采样种子 9301 至 9304，只用于对比这些固定模型。两种选择都通过原准入，越域和生成距离的变化方向随权重而异。
+
+**固定选择后增加的 Lorenz 初值。** 两个种子各 10 条轨迹，同一批轨迹用于 K8 和 K23，共 20 条。此处不计入上表的重叠统计。最后一列为两个端点、双向过渡的全局最大相对导数误差，使用双精度复核值。
+
+| 权重 | 初值种子 | 方案 | Soft 重建 | 测试割线超限 | 端点失败 | 交接失败 | 端点导数最大误差 |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| K8 | 20270314 | base | 0.007314 | 0 | 1 | 1 | 0.383 |
+| K8 | 20270314 | preserve | 0.006766 | 0 | 1 | 1 | 0.407 |
+| K8 | 20270321 | base | 0.008195 | 20 | 6 | 5 | 2.903 |
+| K8 | 20270321 | preserve | 0.007668 | 13 | 5 | 4 | 18.790 |
+| K23 | 20270314 | base | 0.007491 | 2 | 16 | 3 | 0.515 |
+| K23 | 20270314 | preserve | 0.007394 | 1 | 13 | 0 | 0.584 |
+| K23 | 20270321 | base | 0.008015 | 122 | 13 | 6 | 4.228 |
+| K23 | 20270321 | preserve | 0.007693 | 24 | 11 | 4 | 1.395 |
+
+[逐图选择](results/selection_fit.csv) · [训练复核](results/selection_audit.csv) · [轨迹](results/selection_scores.csv) · [逐图](results/selection_charts.csv) · [交接](results/selection_boundary.csv) · [重叠](results/selection_overlap.csv) · [生成](results/selection_draws.csv) · [精度](results/selection_precision.csv)
+
+### 切换导数误差来自哪里
+
+从图 $i$ 切换到图 $j$。记 $z_i=\phi_i(x)$、$y_i=\psi_i(z_i)$、$B_i=D\psi_i(z_i)$、$B_j=D\psi_j(\phi_j(y_i))$、$C=D\phi_j(y_i)B_i$。用 $P_j=B_jB_j^+$ 表示到目标解码切平面的正交投影。评估点随实际过渡移动。按正交分解，
+
+$$
+\frac{\|B_i-B_jC\|_F^2}{\|B_i\|_F^2}
+=
+\frac{\|(I-P_j)B_i\|_F^2}{\|B_i\|_F^2}
++
+\frac{\|P_jB_i-B_jC\|_F^2}{\|B_i\|_F^2}.
+$$
+
+第一项是在当前两处解码导数固定时，即使任意选择线性转换仍留下的误差。它随源坐标的尺度和方向变化。第二项衡量实际转换在目标切平面内相对最小二乘解的偏离，可能受到编码条件数和评价点位置的影响。
+
+![可见交接点的导数误差平方分解及共同覆盖内外的端点峰值](results/seam_planes.png)
+
+图中 KS 合并主轨迹、扰动轨迹与跨划分的额外片段，Lorenz 只取新增两组初值。左侧按有向交接点累加误差平方，数字为第一项占比，RMS 为全误差的均方根。右侧对数轴分别标记交接点、双图共同覆盖的端点和其余端点的最大误差。每个端点按自身位置划分，每条切换边检查两个端点各两个方向，每个可见交接点检查两个方向。
+
+- KS 两套 base 权重的交接点误差平方中，切平面差异占 69.7% 和 70.8%。只改坐标转换矩阵且保持两处解码导数固定，会留下这一部分误差。
+- Lorenz K8 的 preserve 在交接点的 RMS 从 0.0608 升到 0.0719。18.79 的尖峰出现在共同覆盖外的端点，同一处两个分量分别为 0.313 和 18.787。共同覆盖内的端点峰值从 0.476 降至 0.456，可见交接点峰值从 0.508 降至 0.438。
+- Lorenz K23 的 preserve 把端点峰值从 4.228 降至 1.395，交接点峰值却从 2.667 升至 3.375。只检查离散端点会漏掉这类退化。
+
+[有向分解明细](results/seam_planes.csv) 中的峰值分量取自全误差最大处。各分量的分位数不能直接相加。表中 outside 指源图的重建未落入目标图，在原端点已经缺少共同覆盖时也可能发生。
+
+### 解析网格与场、时间序列对照
+
+Circle、Sphere、Torus、Möbius、Klein 各取种子 1、4、5，每次用 4,096 个网格点检查。拟合与逐图选择只看训练点云。表中重建和切向误差按 15 套权重等权平均，越域取总数，导数取最大值。
+
+| 方案 | Soft 重建 | 切向 RMS | 越域 / 5,282 | 往返导数误差 | 三图导数误差 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| base | 0.0009793 | 0.011463 | 7 | 0.3881 | 0.01922 |
+| field | 0.0002752 | 0.005744 | 12 | 0.3924 | 0.02219 |
+| second | 0.0009730 | 0.011273 | 6 | 0.1972 | 0.00498 |
+| matched | 0.0002510 | 0.005216 | 7 | 0.1979 | 0.00379 |
+| preserve | 0.0002517 | 0.005231 | 7 | 0.1979 | 0.00894 |
+
+九种方案的训练、网格、训练与网格之间的割线检查均未观察到超限。matched 的重建与导数误差一起降低，仍留下 7 次越域。没有在这些网格上验证整个连续域的覆盖和单射。
+
+[有界修正](results/bounded_mesh.csv) · [网格拟合](results/bounded_mesh_fit.csv) · [再次投影](results/projected_mesh.csv) · [网格选择](results/selection_mesh_fit.csv) · [选择后评测](results/selection_mesh.csv)
+
+**迁移对照只比较 code、field、margin 与 base。** 下表沿用逐帧重建列 soft，时间序列每组至多 8,192 个测试样本。FHN 只使用预热 4,200 个时间单位后的周期行波。
+
+| 系统 | base | code | field | margin |
+| --- | ---: | ---: | ---: | ---: |
+| FHN 周期 | 0.005705 | 0.005705 | 0.000217 | 0.000217 |
+| LO | 0.162291 | 0.162291 | 0.163434 | 0.163434 |
+| Cylinder | 0.019281 | 0.019281 | 0.006072 | 0.006072 |
+| Ausgrid | 0.142993 | 0.142930 | 0.143034 | 0.144274 |
+| London | 0.279423 | 0.279169 | 0.278900 | 0.286010 |
+| Pedestrian | 0.208459 | 0.208335 | 0.206579 | 0.209091 |
+| Solar-Energy | 0.063305 | 0.063180 | 0.062821 | 0.062865 |
+| Traffic | 0.205154 | 0.204940 | 0.204107 | 0.206525 |
+| Appliances | 1.116643 | 1.112952 | 1.117240 | 1.117781 |
+| ETTh1 | 0.096807 | 0.096624 | 0.093863 | 0.097882 |
+| ETTm1 | 0.088141 | 0.087897 | 0.085669 | 0.089415 |
+| Weather | 0.166170 | 0.166076 | 0.167023 | 0.170392 |
+| CAMELSH | 0.320992 | 0.320827 | 0.315925 | 0.316391 |
+| SDWPF | 0.276290 | 0.275924 | 0.275784 | 0.276884 |
+
+code 在 11 个时间序列上都小幅降低重建误差，只有 4 组 Soft W1 降低。field 对周期 FHN 和 Cylinder 的改善较大，但 LO 重建恶化。14 个系统中 field 的 Soft W1 在 7 组上降低，margin 在 9 组上降低。没有一种方案同时保证重建、生成和图间转换的稳定性。
+
+本节八张评分表含 471 组对照。与逐专家解码后加权的显式结果相比，干净端和带噪端最大绝对偏差分别不超过 $9.54\times10^{-7}$ 和 $3.69\times10^{-6}$。250 项切换端点复核中有 3 项原生精度偏差超出 $2\times10^{-7}$，最大 $2.60\times10^{-7}$ 以内。保持拟合参数不变，双精度复核最大偏差小于 $5.76\times10^{-16}$。评分表保留原生精度。
+
+[迁移评测](results/bounded_transfer.csv) · [拟合参数](results/bounded_transfer_fit.csv) · [训练起点](results/bounded_guard.csv)
+
 ## 运行设置
 
 每项实验用独立的标签保存到本目录的 out 下。PyTorch 模型文件、数据和逐批日志均留在运行目录。
@@ -3272,6 +3453,69 @@ python return_frame_report.py
 python gate_direction_mesh_report.py
 python gate_direction_report.py
 python plot_gate_direction.py
+```
+
+### 有界解码修正、逐图选择和切换导数分解
+
+沿用上节的训练起点、BK 和 BW 目录。每个编号写入 `out/` 下独立的目录。先拟合再评测，汇总脚本会逐项核对配对的基线和训练支持集。
+
+```bash
+set -e
+source=../..
+for id in ks ksd l8 l23; do
+  case "$id" in
+    ks)  name=ks; start=combinedG/ks/clean ;;
+    ksd) name=ks; start=encodeI/ks/derivative ;;
+    l8)  name=lorenz; start=combinedG/3/clean ;;
+    l23) name=lorenz; start=combinedG/1/clean ;;
+  esac
+  evaluate() {
+    local script=$1 study=$2
+    shift 2
+    set -- "studyBK/$id" "$name" "study$study/$id" "$start" --source "$source" "$@"
+    case "$script" in
+      bounded_study|matched_projection) set -- tracks "$@" ;;
+    esac
+    python "$script.py" "$@"
+  }
+  evaluate chart_selection DP
+  for script in return_tracks bounded_study matched_projection chart_selection; do
+    weights=()
+    fresh=(--fresh --seeds 20270218 20270225)
+    case "$script" in
+      return_tracks) jobs=(CP CQ CR CS CT CU); weights=(--weights "studyBW/$id") ;;
+      bounded_study) jobs=(DD CW CX CY CZ DA) ;;
+      matched_projection) jobs=(DN DG DH DI DJ DK) ;;
+      chart_selection)
+        jobs=(DQ DR DS DT DU DV)
+        weights=(--weights "studyDP/$id")
+        if [[ "$name" == lorenz ]]; then
+          fresh+=(20270314 20270321)
+        fi ;;
+    esac
+    evaluate "$script" "${jobs[0]}" "${weights[@]}" --check training
+    evaluate "$script" "${jobs[1]}" "${weights[@]}" --seeds 20261218 20261225
+    evaluate "$script" "${jobs[2]}" "${weights[@]}" "${fresh[@]}"
+    evaluate "$script" "${jobs[3]}" "${weights[@]}" --check overlap --seeds 20270218 20270225
+    evaluate "$script" "${jobs[4]}" "${weights[@]}" --check double
+    evaluate "$script" "${jobs[5]}" "${weights[@]}" --sample --seeds 9301 9302 9303 9304
+  done
+  evaluate secant_cases DO
+  evaluate seam_planes DX --weights "studyDP/$id"
+done
+for seed in 1 4 5; do
+  args=(circle sphere torus klein mobius --seed "$seed")
+  python bounded_study.py mesh studyDE "${args[@]}"
+  python matched_projection.py mesh studyDL "${args[@]}"
+  python selection_mesh.py studyDW "${args[@]}"
+done
+python bounded_study.py transfer studyDC lo fhn_stable cylinder ausgrid london pedestrian traffic solar appliances etth1 ettm1 weather camel sdwpf --source "$source"
+python return_tracks_report.py
+python bounded_report.py
+python secant_cases_report.py
+python selection_report.py
+python seam_planes_report.py
+python plot_seam_planes.py
 ```
 
 ### 特征混合辅助项对照

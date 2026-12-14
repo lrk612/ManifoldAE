@@ -10,15 +10,18 @@ from transition_check import transition_check
 
 
 @torch.no_grad()
-def main(cfg):
+def main(cfg,builder=prepare,*,extra=()):
     net,_,x,scale,_,ds = inputs(cfg)
-    models = prepare(cfg,build(net,x,cfg.fit),x)
+    models = builder(cfg,build(net,x,cfg.fit),x)
     for m in models.values():
         m.double()
     dest = OUT/cfg.tag
     dest.mkdir(exist_ok=False,parents=True)
     records = []
-    for fresh,seeds in [(False,[20261218,20261225]),(True,[20270218,20270225])]:
+    later = [20270218,20270225]
+    if cfg.name=='lorenz':
+        later.extend(extra)
+    for fresh,seeds in [(False,[20261218,20261225]),(True,later)]:
         cfg.fresh,cfg.seeds = fresh,seeds
         for split,tracks in tests(cfg,ds):
             for tag,m in models.items():

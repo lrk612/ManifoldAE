@@ -11,15 +11,15 @@ from spatial_report import STUDIES
 from spatial_training_report import overlap
 
 
-def controls(data,reference):
+def controls(data,reference,tag='base'):
     for key,extra in [('scores',()),('charts',('expert',)),('boundary',('policy',)),
                       ('draws',()),('overlap',())]:
         axes = ('case','seed' if key=='draws' else 'split',*extra)
         def index(r):
             return tuple(str(r[k]) for k in axes)
-        refs = {index(r):r for r in rows(reference/f'spatial_{key}.csv') if r['tag']=='base'}
+        refs = {index(r):r for r in rows(reference/f'spatial_{key}.csv') if r['tag']==tag}
         for r in data[key]:
-            if r['tag']=='base':
+            if r['tag']==tag:
                 ref = refs.pop(index(r))
                 omitted = {'missed_grid'} if key=='overlap' else set()
                 if ref.keys()-omitted!=r.keys():
@@ -29,15 +29,14 @@ def controls(data,reference):
             raise ValueError('Missing control.')
 
 
-def collect(root,dest,reference=HERE/'results'):
+def paired_tracks(root,tags,studies,double,draw,unguarded,*,changed_codes=()):
     # These proposals have no training guard. Still check the precise number of
     # admitted charts and retain every train/test failure, including zero admissions.
-    studies = dict(CH=STUDIES['BX'],CI=STUDIES['BY'])
     precise,log = {},[]
     for case in CASES:
         name = 'ks' if case.startswith('ks') else 'lorenz'
         splits = [s for systems in studies.values() for s in systems[name]]
-        precise[case] = read(root/'studyCO'/case/'double.csv',split=splits,tag=TAGS)
+        precise[case] = read(root/('study'+double)/case/'double.csv',split=splits,tag=tags)
 
     def replay(case,side,r):
         # Keep native scores, record failures against the original tolerance and
@@ -49,12 +48,19 @@ def collect(root,dest,reference=HERE/'results'):
         if side['policy']=='line':
             raw = max(abs(float(side[k])-float(r[k])) for k in keys)
             err = max(abs(float(side[k])-float(high[k])) for k in keys)
-            log.append(dict(study='CO',case=case,**high,native_error=raw,native_rejected=int(raw>2.e-7),
+            log.append(dict(study=double,case=case,**high,native_error=raw,native_rejected=int(raw>2.e-7),
                             replay_error=err))
         return {**r,**{k:high[k] for k in keys}}
 
-    data = gather(root,TAGS,studies=studies,sampling=('CL',range(9301,9305)),unguarded=FITTED,replay=replay)
+    data = gather(root,tags,studies=studies,sampling=(draw,range(9301,9305)),unguarded=unguarded,
+                  replay=replay,changed_codes=changed_codes)
     data['precision'] = log
+    return data
+
+
+def collect(root,dest,reference=HERE/'results'):
+    studies = dict(CH=STUDIES['BX'],CI=STUDIES['BY'])
+    data = paired_tracks(root,TAGS,studies,'CO','CL',FITTED)
     data.update(fit=[],overlap=[])
     for case,K in CASES.items():
         name = 'ks' if case.startswith('ks') else 'lorenz'

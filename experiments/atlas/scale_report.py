@@ -75,7 +75,8 @@ def draws(root,case,name,K,tags,study,seeds):
             yield dict(case=case,study=study,**r,**delta)
 
 
-def gather(root,tags=TAGS,chord=False,*,studies=SPLITS,sampling=None,unguarded=(),replay=None):
+def gather(root,tags=TAGS,chord=False,*,studies=SPLITS,sampling=None,unguarded=(),replay=None,
+           changed_codes=()):
     data = dict(scores=[],charts=[],boundary=[],draws=[])
     training = {}
     for case,K in CASES.items():
@@ -109,8 +110,8 @@ def gather(root,tags=TAGS,chord=False,*,studies=SPLITS,sampling=None,unguarded=(
                     if chord and tag!='base':
                         compare(q,ref,'owned train_support test_support')
                         ref = charts[split,'chord',i]
-                    if tag=='initial':
-                        # The original code has the same gate but a different differential.
+                    if tag=='initial' or tag in changed_codes:
+                        # A re-encoded chart keeps the gate but may change all code slopes.
                         ref = {**q,**{k:ref[k] for k in ('owned','train_support','test_support')}}
                     check_chart(q,ref)
                     compare(q,training.setdefault((case,tag,i),q),TRAIN,1.e-8)

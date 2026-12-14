@@ -15,15 +15,15 @@ TAGS = tuple(p+s for p in PARENTS for s in ('','_1','_2'))
 FIT = set('tag expert n radius return_max derivative_max noncontracting'.split())
 
 
-def training(folder,K):
-    batch = read(folder/'strength.csv',FIT)
+def training(folder,K,*,size=5000,file='strength.csv'):
+    batch = read(folder/file,FIT)
     records = {(r['tag'],int(r['expert'])):r for r in batch}
     if len(batch)!=len(records) or set(records)!=set(product(TAGS,range(K))):
         raise ValueError(f'Incomplete or duplicate return fit in {folder}.')
     for (tag,i),r in records.items():
         parent = records[tag.split('_')[0],i]
         n,bad = int(r['n']),int(r['noncontracting'])
-        if (not 0<n<=5000 or n!=int(records['base',i]['n']) or not 0<=bad<=n
+        if (not 0<n<=size or n!=int(records['base',i]['n']) or not 0<=bad<=n
                 or bool(bad)!=(float(r['derivative_max'])>=1.)):
             raise ValueError(f'Invalid return support or derivative counts in {folder}/{tag}/{i}.')
         # The cap is set before applying either iteration, in single precision.
@@ -33,7 +33,7 @@ def training(folder,K):
                 or not math.isclose(radius,expected,rel_tol=2.e-5,abs_tol=2.e-6)):
             raise ValueError(f'Invalid shared return radius in {folder}/{tag}/{i}.')
     sizes = [int(records['base',i]['n']) for i in range(K)]
-    if sum(sizes)<5000:
+    if sum(sizes)<size:
         raise ValueError(f'Incomplete training cover in {folder}.')
     return batch,sum(n*(n-1)//2 for n in sizes)
 

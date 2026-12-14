@@ -86,7 +86,7 @@ def run(cfg,prepare=None):
         table(dest/'boundary.csv',ties)
 
 
-def options(chord=False,spatial=False):
+def options(chord=False,spatial=False,*,audit=False):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('fit')
     if chord:
@@ -94,6 +94,8 @@ def options(chord=False,spatial=False):
     if spatial:
         parser.add_argument('--weights')
         parser.add_argument('--iterations',type=int,default=160)
+    if audit:
+        parser.add_argument('--check',choices=('training','overlap','double'))
     parser.add_argument('--fresh',action='store_true')
     parser.add_argument('--explain',action='store_true')
     return arguments(parser=parser)
