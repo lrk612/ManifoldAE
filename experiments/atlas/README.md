@@ -1660,6 +1660,102 @@ $r_\perp$ 衡量局部坐标对法向偏移和切向移动的相对敏感度，$
 
 [训练设置与生成](results/surface_models.csv) · [重建与切换](results/surface_scores.csv) · [曲线点对](results/surface_curves.csv) · [Soft 导数](results/surface_routing.csv) · [网格](results/surface_mesh.csv) · [各专家拓扑](results/surface_cells.csv) · [分层对照](results/surface_layers.csv) · [法向响应](results/surface_normal.csv) · [沿偏移路径检查](results/surface_path.csv)
 
+### 固定坐标后，共享解码器应该拟合哪些专家输出
+
+**减小候选域外的拟合权重，能显著降低 Torus、Klein 的接缝误差。** 所有权重规则共用同一批点、同一组门控和专家、同一组随机频率与时间修正。每个训练点的低维坐标和推理时的路由概率保持不变。仅重估共享解码器最后的回归系数。
+
+专家学习阶段的图监督在教师 logit 间隙达到 4 时降为零。共享解码器原先等权拟合预测间隙小于 6 的点与专家组合。两种间隙来自不同打分器，训练支持范围可能不一致。令 $\Delta_{ik}=\max_j l_j(x_i)-l_k(x_i)$，在预测间隙小于 6 的组合上比较等权与
+
+$$
+w_{ik}=b+(1-b)\exp(-a\max(\Delta_{ik}-0.5,0)).
+$$
+
+Taper 取 $(a,b)=(1,0.01)$，Core 取 $(4,0.0001)$。所有候选专家得到相同的单位权重，外侧保留正权重。另在 Core 上加入同一专家内的相对割线惩罚。以下为固定正交投影、四次局部观测拟合、种子 1 的结果。
+
+![固定专家和门控，四种共享解码器权重的重建、切换和切向误差](results/domain_inverse.png)
+
+| 系统 | 训练权重 | Hard NRMSE | Soft NRMSE | Soft W1 | Hard W1 | 切换双侧通过 | 最大间隙 | 最坏一阶过渡误差 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Torus | 等权 | 0.019116 | 0.017760 | 0.070732 | 0.071397 | 607/691 | 0.1540 | 1.396 |
+| Torus | Core | 0.003055 | 0.002806 | 0.069224 | 0.069088 | 691/691 | 0.0274 | 0.552 |
+| Klein | 等权 | 0.042840 | 0.041394 | 0.060651 | 0.061241 | 605/712 | 0.1875 | 1.668 |
+| Klein | Core | 0.001929 | 0.002243 | 0.055519 | 0.056375 | 712/712 | 0.0195 | 0.650 |
+
+切换通过要求两位专家在各自切换点上的位置误差都不超过观测均方根半径的 5%。Core 在两组切换点周围半径 2% 的有限邻域检查也全部通过。候选域内切向残差导数超限仍有 7 和 8 处。低维坐标完全相同，原有的折叠仍在。
+
+对七个系统的 12 组固定坐标，Core 相比等权使 10 组 Hard、9 组 Soft 重建降低。训练点按观测编号分成五份，固定上游网络与频率，取一份仅验证末层。Core 使 9 组候选域留出误差降低，在间隙 $[2,6)$ 只有 1 组降低。LO 采用观测特征时 Hard 仍为 0.41575，采用地标响应时为 0.01293。Klein 的二次地标设置虽然 Hard 从 0.03921 降到 0.01959，最坏一阶过渡误差却从 4.80 升到 20.10。额外割线项的收益也不一致。
+
+64 组干净与 48 组带噪首批的显式 Soft 检查最大绝对差均为 0。等权对照复用原始回归系数。解析流形的 W1 与前表相同，LO 和 Cylinder 的同权重 W1 最大绝对差为 0.000146，表中记录了实际差值。
+
+[分区域验证](results/domain_validation.csv) · [重建、生成与轨迹](results/domain_scores.csv) · [切换与切向](results/domain_mesh.csv) · [定向与加密网格](results/domain_sign.csv)
+
+### 粗网格通过后，坐标还会在点间翻转吗
+
+在候选域内同时看两项证据。第一项在裁剪后的三角网格上检查拓扑、退化单元、相邻面方向与边界自交。第二项在曲面网格顶点直接对神经网络求方向导数。对同一专家覆盖的相邻顶点 $i,j$，以 $B_i,B_j$ 表示其切空间正交基，记 $J_i=D\phi_k(x_i)B_i$。下式为负时记一次方向翻转。
+
+$$
+\det J_i\cdot\det J_j\cdot\det(B_i^\top B_j).
+$$
+
+最后一因子用于抵消局部基换向，包括不可定向曲面的接合处。先检查两切平面间投影的行列式绝对值均大于 0.5。每条边只比较两个端点，曲面参数和解析切向量只进入测试。
+
+在固定投影、四次观测拟合的模型中，Torus 的 7 号专家在 $96^2$ 网格通过，$192^2$ 网格出现 10 条导数翻转边。Klein 的 6 号专家在加密后出现 18 条。这两组翻转在直接使用归一化观测特征时消失。Klein 的 5 号专家仍有 3 条翻转边，位于候选域内。解码器权重变化不会改变这些编码方向。
+
+#### 在观测之间找坐标最弱的方向
+
+将共享局部拟合在低噪声端平滑过渡到归一化观测特征，使用 Core 权重重估逆映射。每个专家仍把 64 维特征压到 2 维。固定门控和专家第一层，比较三种做法。
+
+- **不校正**保留原始专家坐标。
+- **仅训练点**在各训练点的 PCA 平面上计算编码导数，沿图传播一致的局部方向，对方向翻转或过小的奇异值施加约束。
+- **增加点间探测**用训练近邻拟合局部二次曲面。在每个中心周围的两个半径、12 个方向上探测导数，增加一个带符号最小奇异值最小的约束点。估计时只用训练观测。
+
+以 Klein 种子 1 为例，5 号专家在其 1291 个训练支持点上没有检测到方向翻转。增加点间探测后，发现 12 个附加约束点方向异常。校正后这批异常归零，训练点上的最大坐标移动为 0.0203。表中数值为种子 1 的 $384^2$ 网格检查，校正强度统一为 0.35。
+
+| 系统 | 不校正的候选域通过数 | 只校正训练点 | 增加点间探测 | 探测校正后最小切向奇异值 | 最坏一阶过渡误差 |
+|---|---:|---:|---:|---:|---:|
+| Sphere | 4/4 | 4/4 | 4/4 | 0.922 | 0.00259 |
+| Torus | 8/8 | 8/8 | 8/8 | 0.623 | 0.542 |
+| Möbius | 16/16 | 16/16 | 16/16 | 0.190 | 0.0534 |
+| Klein | 7/8 | 7/8 | 8/8 | 0.365 | 0.398 |
+
+Klein 的 5 号专家在不校正和只校正训练点时均有 4 条导数翻转边，增加点间探测后为 0。另一个对照单独把专家编码器的 Softplus 参数从 6 改成 4、3、2、1，固定其余网络并重估共享逆。降低参数未稳定改善方向，Klein 在参数为 1 时 Hard NRMSE 升到 0.02845。方向检查与位置误差各自提供有限采样证据。一阶过渡误差在 $96^2$ 网格的切换处单独评估，仍可明显偏离零。
+
+[校正强度与激活对照](results/orientation_summary.csv) · [逐专家加密网格](results/orientation_cells.csv) · [局部约束与坐标改变量](results/orientation_training.csv)
+
+### 让坐标校正对带噪输入保持稳定
+
+点间校正能减少局部翻转，也可能放大带噪输入产生的扰动。以 Klein 种子 1 为例，原专家编码末层权重拼接后的 Frobenius 范数为 4.04，校正增量范数为 21.16。干净测试的 Hard NRMSE 为 0.00145，带噪逐专家 v 损失却从 6.63 升到 111.96。在 $t=0.98$ 的配对噪声上，投影到训练特征张成的线性空间使损失从 899.84 降到 6.86。投影同时改变了门控和所有专家的带噪输入，12 组里有 7 组 Soft W1 相比未投影的点间校正变大。
+
+保留原始专家在训练支持点上的响应尺度，对超出这一尺度的坐标增量平滑限幅。限幅复用点间校正的参数与逆映射，干净和带噪输入使用同一函数。它在 Klein 种子 1 上将带噪 v 损失降至 7.29，Soft W1 从 0.10919 降至 0.05540。干净候选域的坐标最大改变量为 0.00143，因此需要重新检查几何性质。
+
+| 对照 | 12 组候选域通过数，$192^2$ | Klein 平均 Hard NRMSE | Klein 平均 Soft W1 | Klein 平均带噪 v 损失 |
+|---|---:|---:|---:|---:|
+| 未校正坐标 | 106/108 | 0.001203 | 0.05079 | 6.35 |
+| 点间校正 | 108/108 | 0.001255 | 0.07657 | 49.60 |
+| 点间校正加特征投影 | 未单独测网格 | 0.001255 | 0.06548 | 5.73 |
+| 权重正则 0.002 | 108/108 | 0.001320 | 0.06050 | 9.56 |
+| 权重正则 0.02 | 107/108 | 0.001216 | 0.05095 | 6.38 |
+| 坐标增量限幅 | 108/108 | 0.001257 | 0.05175 | 6.62 |
+
+#### 限幅后还有哪些图册条件未满足
+
+以下四个曲面均使用同一套权重、探测和限幅规则。每组对三个训练种子取均值，候选域数和切换数跨种子相加，三图导数误差取最大值。候选域检查使用 $384^2$ 网格。对所有切换点，切换两侧的位置和局部邻域均通过 5% 阈值检查。
+
+| 系统 | Hard NRMSE | Soft NRMSE | Soft W1 | Hard W1 | 候选域通过 | 切换数 | 换图后落在目标域外 | 最大三图导数误差 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Sphere | 0.000049 | 0.000052 | 0.05853 | 0.05846 | 12/12 | 1229 | 0/2294 | 0.0077 |
+| Torus | 0.001410 | 0.001388 | 0.06714 | 0.06724 | 24/24 | 2050 | 26/3054 | 0.9196 |
+| Möbius | 0.000074 | 0.000073 | 0.08033 | 0.08022 | 48/48 | 3151 | 2/2310 | 0.0287 |
+| Klein | 0.001257 | 0.001327 | 0.05175 | 0.05259 | 24/24 | 2094 | 45/2992 | 0.6402 |
+
+![三个种子的重建、最大接缝间隙和三图导数误差](results/probe_transition.png)
+
+在 $96^2$ 网格上，检查同一候选域内所有不同采样点对。每个专家的重建残差增量与输入距离的比值都小于 1，最大为 0.6994。若一对点的坐标完全相同，解码结果相同，该比值会等于 1。这给出了有限点集上的单射证据。$384^2$ 网格上最小切向奇异值为 0.1901，没有检测到导数翻转边。
+
+在双图重叠区，对每个有向组合 $i\to j$ 检查 $\psi_i(\phi_i(x))$ 能否留在 $U_j$。10,650 个有向组合中，未校正坐标时有 67 个越界，点间校正和限幅后均有 73 个。三图重叠处对 804 个有序组合比较直接换图与经中间专家换图的一阶导数，使用差值的 Frobenius 范数除以直接换图的导数范数。**Torus 与 Klein 的最大相对误差仍为 0.9196 和 0.6402。** 即使各专家的坐标在网格上没有碰撞，重建点偏离原曲面以及后续编码对这种偏移的响应仍会影响换图。候选域由 logit 阈值定义，有限网格检查无法证明整个连续域满足微分同胚。
+
+[三个种子与全部对照](results/probe_scores.csv) · [分时带噪响应](results/probe_noise.csv) · [逐专家网格](results/probe_cells.csv) · [训练约束](results/probe_constraints.csv) · [点对、往返与三图复合](results/probe_overlap.csv)
+
 ## 运行设置
 
 每项实验用独立的标签保存到本目录的 out 下。PyTorch 模型文件、数据和逐批日志均留在运行目录。
@@ -2228,6 +2324,111 @@ python normal_path.py traceP trainP/lo{1,2,3}l4 wideP/lo{1,2,3}l4 directK/lo{1,2
 python surface_report.py --inventory
 python surface_report.py
 python plot_surface.py
+```
+
+### 固定图册后重估共享解码器
+
+用上一节的 12 个种子 1 模型。设 $r_{ik}$ 为归一化观测空间中第 $k$ 个专家在 $x_i$ 的重建残差。回归最小化 $\sum w_{ik}\|r_{ik}\|^2+10^{-7}\|W\|_F^2$。割线对照再对每个点的 6 个近邻求和，两端都在该专家拟合范围内才计入，增加
+
+$$
+\frac{0.05^2}{6}\sum_{i,j,k}\min(w_{ik},w_{jk})\frac{\|r_{ik}-r_{jk}\|^2}{\|x_i-x_j\|^2+0.01^2}.
+$$
+
+按点分组留出可避免同一个点同时进入末层训练集和验证集。留出验证的近邻也仅从剩下的点中选取。最后使用全部训练点拟合，测试输入、生成噪声和切换判据沿用上一节。
+
+```bash
+set -e
+source=../..
+for tag in orthP/{circle,cylinder,lo,sphere,torus,mobius,klein}1a4 \
+           wideP/{circle,cylinder,lo}1l4 degreeP/{torus,klein}1l2; do
+  dir=readQ/${tag//\//_}
+  python domain_readout.py "$tag" "$dir" --source "$source"
+  python domain_eval.py "$tag" "$dir" --source "$source"
+done
+for name in sphere torus mobius klein; do
+  python domain_sign.py orthP/${name}1a4 signQ/$name
+done
+python domain_report.py
+python plot_domain.py
+```
+
+### 曲面方向与带噪稳定性
+
+四个曲面均使用 512 个中心、四次观测拟合、固定正交投影。沿用 Phase 1、共享时间校准与原 MoE 参数。在低噪声端使局部拟合的权重为 $a^2(3-2a)$，其中 $a$ 将 $((1-t)/t-0.01/0.99)/0.04$ 截到 $[0,1]$，其余权重分给 8 倍归一化观测特征。每次校正后重新拟合共享 Core 逆。
+
+训练支持点取预测 logit 间隙小于 1.5 的样本，PCA 用 32 个近邻。在专家内部的 12 近邻图上保留相邻切平面投影行列式绝对值大于 0.5 的边。沿最小生成森林传播标架方向，每个连通分量用多数票选取初始方向。有冲突则保留原专家。以第 32 个近邻距离为尺度，在 0.35 和 0.65 倍尺度上各取 12 个方向，局部法向位移对切平面坐标作无常数项二次回归。探测点使用局部曲面的正交化导数作为切平面基，仅在相同支持条件下参与约束。
+
+设 $F$ 为中心化的专家隐藏激活矩阵，$L$ 为其沿局部切平面的导数，$W_0$ 为原编码末层。对 $LW$ 取 SVD，将方向调到与参考一致，把最小奇异值的目标下限设为初始最小奇异值中位数的 0.35 或 0.65 倍，得到目标 $T$。交替更新 $T$ 和求解下式，共 40 次，平移项补偿均值变化。
+
+$$
+\|F(W-W_0)\|_F^2+0.15^2\|LW-T\|_F^2+(10^{-5}+N\lambda^2)\|W-W_0\|_F^2.
+$$
+
+$N$ 为训练支持点数。初始对照用 $\lambda=0$。这是有限点上的软约束，实际最小奇异值可低于目标。激活对照只做重建与网格检查。每个种子的原始训练数据和 Phase 1 参数相同，种子改变地标、MoE 训练和随机频率。
+
+```bash
+set -e
+source=../..
+for name in sphere torus mobius klein; do
+  tag=orthP/${name}1a4
+  python domain_repair.py "$tag" orientR/$name --source "$source"
+  python domain_sample.py "$tag" orientR/$name --source "$source" --grid 384
+  python domain_probe.py "$tag" tempS/$name --source "$source"
+  python domain_repair.py "$tag" ringS/$name --source "$source" --strength .35 .65 --ring
+  python domain_sample.py "$tag" ringS/$name --source "$source" --strength .35 .65 --grid 384
+done
+python orientation_report.py
+```
+
+### 三个种子下的生成与稳定性
+
+对每个曲面训练种子 1、2、3。以相同的干净端特征、固定门控和 Core 逆为起点。表中 base 保留专家末层，ring 使用 0.35 倍奇异值目标与点间探测，weak 和 strong 在同一目标上分别取 $\lambda=0.002$ 和 $0.02$。span 在 ring 上把共享特征投影到以训练数据估计的线性张成空间，奇异值阈值是最大奇异值乘以矩阵最大边长和单精度机器精度。观测线性秩与每个专家的本征维度 $d$ 分开计算。
+
+bound 复用 ring 的原坐标 $z_0$、校正坐标 $z_1$、共享逆与时间校准。取 $r=\|z_1-z_0\|$，$c$ 为该专家在训练支持点上的最大坐标改变量的两倍，最小取 $10^{-6}$。只对 $r>c$ 的修正量限幅。长度连续可微地过渡，始终小于 $2c$。
+
+$$
+z=\begin{cases}
+z_1,&r\le c,\\
+z_0+\frac{c(1+\tanh(r/c-1))}{r}(z_1-z_0),&r>c.
+\end{cases}
+$$
+
+所有方法均保持 $d=2$，门控和解码器接收的特征维度为 64。每个时刻在专家内部产生单个二维坐标。最终 Soft 在观测空间对解码结果加权。测试干净点与生成使用相同的专家函数。带噪损失用 512 个网格点，独立取噪四次，时间均匀抽自 0.8 至 0.99。每种设置共享相同的随机数。结果表的 `v_after` 始终对应最终预测。时间校准对照中的 `v_before` 仅移除时间修正。分时投影对照在 7 个固定时刻分别记录相同噪声下的 `raw` 和 `span`。
+
+```bash
+set -e
+source=../..
+for name in sphere torus mobius klein; do
+  for seed in 1 2 3; do
+    id=$name$seed
+    if [[ $seed == 1 ]]; then
+      tag=orthP/${id}a4
+      saved=ringS/$name
+      span=spanU/$name
+    else
+      tag=ambientT/${id}a4
+      saved=checkT/$id
+      span=spanU/$id
+      python tangent_direct.py "$name" "$tag" --source "$source" --seed "$seed" \
+        --field ambient --patches 512 --degree 4 --orthogonal
+      python domain_repair.py "$tag" "$saved" --ring --strength 0 .35 --source "$source"
+      python domain_sample.py "$tag" "$saved" --strength 0 .35 --source "$source"
+    fi
+    python domain_noise.py "$tag" "$saved" "$span" --source "$source"
+    for opt in "ridgeV .02" "ridgeW .002"; do
+      set -- $opt
+      python domain_repair.py "$tag" "$1/$id" --ring --strength .35 --ridge "$2" --source "$source"
+      python domain_sample.py "$tag" "$1/$id" --strength .35 --source "$source"
+    done
+    python domain_bound.py "$tag" "$saved" boundX/$id --source "$source"
+    ctrl=$saved
+    if [[ $seed == 1 ]]; then ctrl=orientR/$name; fi
+    python domain_overlap.py "$tag" "$saved" "$ctrl" boundX/$id
+    python domain_refine.py "$tag" "$saved" boundX/$id --grid 384
+  done
+done
+python probe_report.py
+python plot_probe.py
 ```
 
 ### 特征混合辅助项对照
