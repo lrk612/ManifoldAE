@@ -1,0 +1,13 @@
+case,tag,mode,active,eligible,kernels,switched,met,inside,added
+ks,control,arc,2677,1568,512,483,307,2658,404
+ks,point,point,2677,1741,512,605,399,2670,411
+ks,arc,arc,2677,1692,512,471,334,2639,463
+ksd,control,arc,2610,1272,512,350,358,2357,177
+ksd,point,point,2610,1692,512,461,300,2621,330
+ksd,arc,arc,2610,1584,512,397,318,2496,270
+l8,control,arc,195,97,141,1,19,167,9
+l8,point,point,195,100,144,1,22,172,8
+l8,arc,arc,195,97,141,1,19,167,9
+l23,control,arc,218,187,263,13,36,180,37
+l23,point,point,218,194,273,11,54,185,36
+l23,arc,arc,218,187,263,13,36,180,37
