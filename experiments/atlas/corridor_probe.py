@@ -67,7 +67,7 @@ def evaluate(net,phase,k,x,v,factors):
                 coord=difference(z).norm(dim=1),decoded=gain(decode(z)))
 
 
-def pair_summary(net,phase,packed,cache,orbit,x,unit,track=None):
+def pair_summary(net,phase,packed,cache,orbit,x,unit,track=None,witness=None):
     frames,ids,edges = packed
     if track is not None:
         from corridor_match import contrast,summarize
@@ -106,6 +106,8 @@ def pair_summary(net,phase,packed,cache,orbit,x,unit,track=None):
         else:
             part = tuple(e[a.flatten()] for e in edges)
             q,v = interpolate(part,t.reshape(-1,1),'hermite')
+        if witness is not None:
+            witness.append((k,q))
         items.append(evaluate(net,phase,k,q,v,factors))
         if track is not None:
             controls.append(contrast(net,k,q,which,frames,track,support))

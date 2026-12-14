@@ -1,0 +1,10 @@
+case,tag,switches,brackets,hidden,multi,valid,interrupted
+ks,start,456,457,0,1,457,0
+ks,consistent,543,564,0,21,564,0
+ks,unordered,689,704,0,15,704,0
+l8,start,1912,1918,0,6,1916,2
+l8,consistent,1911,1918,0,7,1918,0
+l8,unordered,1917,1923,0,6,1920,3
+l23,start,3026,3086,2,58,3082,4
+l23,consistent,3197,3259,2,61,3252,7
+l23,unordered,3352,3430,8,74,3417,13

@@ -63,13 +63,13 @@ def models(cfg,base,x):
 
 
 @torch.no_grad()
-def run(cfg):
+def run(cfg,prepare=models,compare=None):
     folder = OUT/cfg.tag
     folder.mkdir(parents=True,exist_ok=False)
     base,_,x,scale,ts,ds = inputs(cfg)
     x = x.double()
     unit = scale/math.sqrt(x.size(1))
-    nets,meta = models(cfg,base,x)
+    nets,meta = prepare(cfg,base,x)
     if cfg.name=='lorenz':
         phase = BottleneckNet(x.size(1))
         phase.load_state_dict(checkpoint(ROOT/'log/lorenz/x64_z64/seed1/model.pth'))
@@ -84,8 +84,9 @@ def run(cfg):
         for tag,net in nets.items():
             cache,_ = collect(net,x,buf,unit,4,.5)
             row = describe(net,buf,cache,unit,track_ids([path]))
+            witness = [] if compare is not None else None
             if cfg.name=='lorenz':
-                r = pair_summary(net,phase,buf,cache,orbit,x,unit)
+                r = pair_summary(net,phase,buf,cache,orbit,x,unit,witness=witness)
                 if r['starts']!=row['active']:
                     raise ArithmeticError('Different candidate counts.')
                 row.update(continuous=r['confirmed'],flow_top=r.get('owned',0))
@@ -98,6 +99,8 @@ def run(cfg):
             check = coverage(net,buf[0],scale)
             if row['K']!=score.pop('K') or row['n']!=score.pop('n'):
                 raise ArithmeticError('Mismatched case or frame count.')
+            if compare is not None:
+                row.update(compare(net,tag,buf,cache,witness,unit,row))
             result.append(dict(split=split,tag=tag,**meta[tag],**row,**check,**score,**seam))
             print(split,tag,row['active'],row.get('continuous'),seam['failed'],flush=True)
     table(folder/'swap.csv',result)
