@@ -1793,6 +1793,55 @@ $$
 
 [逆映射对照与出域分解](results/overlap_ablation.csv) · [采样与切换](results/overlap_test.csv) · [低维迭代](results/overlap_return.csv)
 
+### 换图路径与边界约束
+
+四个曲面各三个训练种子，固定观测投影、Phase 1、门控与专家坐标。以下表格对 $96\times96$ 网格的 10,650 次有向换图计数，对 804 次有序三图复合取导数的最大相对误差。带噪 $v$ 损失按 12 组等权平均。采样、导数和出域分别检查。
+
+| 共享解码器的拟合方式 | 出域次数 | 三图导数最大相对误差 | 带噪 $v$ |
+|---|---:|---:|---:|
+| 768 频率，位置和切向 | 45 | 0.4873 | 3.8750 |
+| 同一组权重，解码时回代一次 | 37 | 0.4774 | 3.8833 |
+| 另加带噪响应约束 | 45 | 0.4943 | 3.7116 |
+| 带噪约束，再拟合两次换图路径 | 44 | 0.4990 | 3.7120 |
+| 带噪约束，加训练边界约束，系数 1 | 36 | 0.4971 | 3.7114 |
+
+- **带噪响应**。在训练点上独立抽 $t\in[0.8,0.99)$ 和扩散噪声，约束各专家的输出接近冻结解码器的对应输出。权重为 $g_i/(1-t)^2$，总权重归一到训练点数，系数为 $10^{-4}$。
+- **换图路径**。记 $R_i=\psi_i\circ\phi_i$。在训练重叠区冻结 $y=R_i(x)$ 和 $V=DR_i(x)\widehat B_x$，重新拟合共享末层，使 $R_j(y)$ 与 $R_i(x)$ 接近，$DR_j(y)V$ 与 $DR_i(x)\widehat B_x$ 接近。等式两边都用新末层。未加带噪约束时，更新零、一、两次分别出域 45、46、46 次。
+- **训练边界**。对训练点的 8 近邻短边，用切向投影构造三次插值弧，二分定位门控边界。在训练点、弧中点及边界内侧要求换图后的目标余量至少为 $0.001+0.5\min(m_j(x),0.05)$，其中 $m_j=0.5+s_j-\max_k s_k$。解码器末层最多更新 5 次，每次选违反最严重的至多 768 条约束。系数增到 32 和 1024 后仍有 36、37 次出域。
+
+在一维坐标上，加入带噪约束后，Circle 测试 Soft NRMSE 从 $4.52\times10^{-5}$ 降到 $1.67\times10^{-5}$，Cylinder 从 0.001766 降到 0.001765，LO 三个种子均值仍为 0.01293。Circle 有 308 次有向换图，Cylinder 的 100 个测试点只产生 4 次，均无出域。LO 测试段没有切换。完整轨迹每个种子有一次切换、186 次有向换图，其中包含训练段。
+
+[回代后的完整检查](results/transport_step.csv) · [换图与边界对照](results/transport_fit.csv) · [一维重建与采样](results/transport_curve.csv) · [一维坐标](results/transport_domain.csv)
+
+### 从训练观测估计隐式约束
+
+![换图的网格敏感性、导数误差和隐式拟合的适用范围](results/implicit_scope.png)
+
+把训练观测中心化并按均方根半径缩放，在经验仿射空间中找低阶关系 $F(x)\approx0$。先按相对奇异值 $10^{-6}$ 估算仿射秩 $r$，再从二次到六次搜索，单项式含常数项，项数不超过 512 及样本数的五分之一。单项式列按均方根归一，取相对奇异值低于 $10^{-7}$ 的右奇异向量，恢复原尺度系数。要求梯度在每个训练点上有 $r-d$ 个有效方向，按最大奇异值的 $10^{-3}$ 检查，并要求投影对训练点的最大位移不超过 $10^{-5}$。没有合格关系时保留带噪约束版本，停用投影和低维回代。
+
+共享解码器输出后作三次阻尼更新，$J=DF(v)$。专家依然只有 $d$ 维坐标，解码时不访问当前样本的原观测。
+
+$$
+v \leftarrow v-(J^\top J+\lambda I)^{-1}J^\top F(v),\qquad
+\lambda=10^{-3}\lVert J\rVert_F^2+10^{-12}+\eta^2.
+$$
+
+未加额外阻尼时 $\eta=0$。Sphere、Torus、Klein 分别选出二次、四次、四次关系，Möbius 回退。把低维回代的限幅半径下限设为训练域坐标均方根半径的 10% 后，三步回代在粗网格上未发现出域。网格加密后仍能发现失败。
+
+| 网格 | 有向换图数 | 三步出域 | 七步出域 |
+|---|---:|---:|---:|
+| $96^2$ | 10,650 | 0 | 0 |
+| $192^2$ | 43,550 | 9 | 6 |
+| $384^2$ | 171,928 | 23 | 12 |
+
+三步版本在 $96^2$ 上的最大三图导数相对误差为 0.0866，最大往返导数误差为 0.3642。每组 Soft、Hard 各生成 5,000 个样本，平均 Soft W1 为 0.06423。$128^2$ 上有 7 个点的 Soft 切向误差达到 1，最大值为 4.628。
+
+**局部修正**。令 $\eta$ 为训练点上 $J$ 第 $r-d$ 个奇异值中位数的 2%。Möbius 的三次关系也通过训练筛选。对观测投影位移和低维回代量分别乘以 $1/(1+(\lVert\delta\rVert/a)^6)$。投影取 $a=0.05c$，低维取 $a$ 为限幅半径乘 $c$，低维权重只由第一次回代决定。执行七步，$c=1$ 与 $0.5$ 在 $384^2$ 上均为 0 / 171,928 次出域。$128^2$ 上逐专家域内切向误差均小于 1，Soft 仍分别有 5、4 个点达到 1。
+
+**适用范围**。按同一规则检查 21 个系统的训练数据。11 组时序各抽 8,192 个训练样本。宽度超过 512 时仅检查前 32 个随机 PCA 方向，报告的秩受此截断限制。只有 Circle、Sphere、Torus、Möbius、Klein 通过。给这五组加入相对均方根为 $10^{-4}$ 或 $10^{-2}$ 的独立高斯噪声后，仿射秩均升至 64，二次项数量超出预算，全部回退。这里测量的是特定筛选规则的适用性，未通过也可能源于阈值和计算预算。该方法对噪声敏感，无法据此认定它能迁移到真实数据。
+
+[拟合筛选](results/implicit_constraint.csv) · [低维回代](results/implicit_position.csv) · [采样和导数](results/implicit_sample.csv) · [网格加密](results/implicit_grid.csv) · [局部修正](results/implicit_guard.csv) · [21 个系统](results/implicit_scope.csv)
+
 ## 运行设置
 
 每项实验用独立的标签保存到本目录的 out 下。PyTorch 模型文件、数据和逐批日志均留在运行目录。
@@ -2466,12 +2515,28 @@ for name in sphere torus mobius klein; do
     python overlap_inverse.py "$tag" "$saved" overlapYd/$id --source "$source" --refit-only
     python overlap_sample.py "$tag" "$saved" overlapYb/$id --source "$source"
     python overlap_return.py "$tag" "$saved" overlapYc/$id --source "$source"
+    python inverse_audit.py "$tag" "$saved" studyZ/$id --source "$source"
+    python transport_check.py "$tag" "$saved" studyAA/$id --source "$source"
+    python support_fit.py "$tag" "$saved" studyAC/$id --source "$source"
+    python implicit_check.py "$tag" "$saved" studyAD/$id --source "$source"
+    python implicit_check.py "$tag" "$saved" studyAE/$id --source "$source" --fraction .1
+    python implicit_sample.py "$tag" "$saved" studyAF/$id --source "$source"
+    python implicit_grid.py "$tag" "$saved" studyAG/$id --source "$source"
+    python implicit_guard.py "$tag" "$saved" studyAH/$id --source "$source"
   done
 done
 python probe_report.py
 python plot_probe.py
 python overlap_report.py
 python plot_overlap.py
+for id in circle1 lo1 lo2 lo3 cylinder1; do
+  python transport_curve.py "wideP/${id}l4" "studyAB/$id" --source "$source"
+done
+python transport_report.py
+python implicit_scope.py studyAI --source "$source"
+python implicit_report.py
+python implicit_report.py --scope
+python plot_implicit.py
 ```
 
 ### 特征混合辅助项对照
