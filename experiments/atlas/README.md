@@ -2723,6 +2723,105 @@ Soft 同时检查干净输入和带噪输入。对每个专家独立解码后，
 
 各项检查限定在给定训练档案、留出轨迹和解析网格上。割线超限代表单射的一个充分条件不再成立，不能由此推断已有精确坐标碰撞。当前结果仍未满足 [FORMULATION.md](../../FORMULATION.md) 的全部要求。
 
+### 交接处的重建落点与图内割线
+
+**交接时能否从一张图走到另一张图，取决于解码后的位置。** 即使两位专家在原观测 $x$ 上都有效，第一位专家解码得到的 $y_i$ 也可能已离开第二张图。设门控打分为 $s_j$，图域余量为 $m_j(x)=0.5+s_j(x)-\max_\ell s_\ell(x)$。在原始共同覆盖内，逐方向检查
+
+$$
+i\to j\qquad m_i(y_i)>0,\qquad m_j(y_i)>0,\qquad
+\|y_i-x\|/R_x\le 0.05 .
+$$
+
+$R_x$ 是归一化所用的训练参考半径。对真实采样点，枚举所有不同的有效源图和目标图。对轨迹的可见 Hermite 交接点，只取发生切换的两张图，正反各测一次。三个条件中只要有一个不成立就计一次失败。另表的 `tie_fail` 只检查两位专家有没有重建超限，且每个交接位置至多计一次。两种统计的分母和含义不同。
+
+**实验设计**　固定 KS 两套 $K=4$ 权重和 Lorenz 的 $K=8,23$ 权重，均取 $d=2$。冻结编码器、门控和原始专家，在每位专家的独立解码结果上拟合 $T_i(y)=y+f_i(y)$。推理时 $f_i$ 只接收由该专家低维坐标解码的 $y$。Soft 在观测空间计算 $\sum_i g_i T_i(D(A_i(h)))$。拟合只用训练集，保存系数及基线指纹后再固定权重评估。
+
+- `field` 在去重训练观测上拟合高斯核位移。`events` 加入该专家参与的训练交接点，沿用相同的核宽度、至多 64 个中心和正则项。用 $A$ 表示全部拟合位置上的核矩阵，$G$ 表示中心核矩阵。令 $LL^\top=A^\top A+\lambda G$、$B=AL^{-\top}$、$P=L^\top W$，则修正为 $BP$，岭回归初值为 $B^\top(X-Y)$。
+- `land` 在共享位置争取 $m_j(y_i+f_i(y_i))\ge m_j(x)/2$，包括源图。每轮重新计算真实门控和梯度，优先处理已经越域的位置。`joint` 再同时处理点误差和同一图内的割线。设残差为 $r=y-x$，点检验要求 $\|r\|\le0.05R_x$，割线检验要求 $\|\Delta r\|<\|\Delta x\|$。拟合时对原来合格的点和割线预留原余量的 5%，也尝试修复已有超限。
+- 每轮将当前违反的约束沿内法向线性化。门控所需位移取余量缺口除以梯度范数，球约束取径向超限量。将位移截到 $0.05R_x$，再除以对应设计行的范数，记为 $q_a$。设归一化设计行为 $b_a$，单位内法向为 $u_a$。令 $H_{ab}=(b_a^\top b_b)(u_a^\top u_b)$，在 $\alpha\ge0$ 下最小化 $\alpha^\top(H+0.01I)\alpha/2-q^\top\alpha$，用 $0.8\sum_a\alpha_a b_a u_a^\top$ 更新 $P$，最多 6 轮。每轮至多用 192 个门控条件、64 个点和 192 条割线。拟合候选割线取原残差比至少 0.8 的点对，至多 15 万对。
+- `safe` 对 `joint` 的整张图使用同一个步长。对每条原先合格但整步会超限的割线和点，二分 44 次求允许步长，取最紧上界的 0.995 倍。再检查共享点原先保有的源图和目标图余量仍为正，且图内训练均方误差不升。最多试 15 次，每次减半，均失败则退回零位移。`ray` 和 `push_ray` 分别对 `events` 和 `land` 直接做同样的检查。
+- `shield` 和 `push` 分别从 `events` 和 `land` 出发，先调整位移方向，再做上述整图步长检查。只为原先合格的项预留原余量的 25%，最多迭代 16 轮，更新系数为 1.05。每轮至多处理 96 个点、256 条割线、128 项门控条件。拟合阶段优先取残差比最大的合格候选割线，最终检查遍历全部非退化训练点对。
+
+各方案均沿用核位移的导数上界 0.5。精确算术下，附加变换 $T_i$ 满足 $\|T_i(y)-T_i(y')\|\ge0.5\|y-y'\|$。这也说明**附加变换无法拆开原来已经完全碰撞的坐标**。割线检验给出有限点集上的单射充分条件，超限本身不能证明碰撞。要判断原图的单射性和微分秩，仍需单独检查编码器。
+
+#### 训练集逐项核查
+
+39 张图共计 144,429 个图内位置，含 11,560 个交接位置计次。逐图排除距离不超过 $10^{-12}$ 的点对后，核查 593,866,660 条割线。表中括号是原来通过、更新后新失败的数量。越域两列只统计目标图。
+
+| 方案 | 点超限（新增） | 割线超限（新增） | 观测越域（新增） | 交接越域（新增） |
+| --- | ---: | ---: | ---: | ---: |
+| base | 752 | 52,405 | 2,525 | 1,164 |
+| events | 446（41） | 65,051（22,332） | 2,318（61） | 1,067（23） |
+| land | 680（127） | 64,814（21,630） | 2,211（17） | 1,018（1） |
+| joint | 711（112） | 52,590（12,853） | 2,304（26） | 1,115（3） |
+| safe | 723（0） | 52,176（0） | 2,485（0） | 1,149（0） |
+| ray | 742（0） | 52,336（0） | 2,502（0） | 1,152（0） |
+| shield | 687（0） | 51,030（0） | 2,416（0） | 1,118（0） |
+| push_ray | 742（0） | 52,321（0） | 2,488（0） | 1,153（0） |
+| push | 693（0） | 50,541（0） | 2,367（0） | 1,111（0） |
+
+同样从 `land` 出发，单纯缩小步长修复了 84 条超限割线，先改方向再缩步修复了 1,864 条。五种执行完整检查的方案在训练样本上也都没有新增源图越域。仍有大量原有超限。
+
+[拟合与余量](results/landing_fit.csv) · [逐图训练核查](results/landing_audit.csv)
+
+#### 两组独立 Lorenz 初值
+
+用 20270418、20270425 检验冻结后的方案。此前定位异常所用的 20270321 单列在有向统计中，不并入下表。每个方案使用相同门控、相同轨迹及交接点。
+
+![两组 Lorenz 初值下修复及新增的有向失败和分模型的割线超限数](results/landing.png)
+
+| 方案 | K8 交接失败 / 4,756 | K23 交接失败 / 7,190 | 两组合计修复 / 新增 | 真实采样点失败 / 10,378 | K8 / K23 割线超限 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| base | 473 | 326 | 0 / 0 | 1,633 | 0 / 5 |
+| land | 302 | 298 | 199 / 0 | 1,192 | 191 / 286 |
+| shield | 411 | 321 | 70 / 3 | 1,391 | 5 / 11 |
+| push | 435 | 313 | 51 / 0 | 1,444 | 2 / 3 |
+
+`land` 的交接改善最大，但图内割线超限大幅增加。`push` 在交接点修复 51 个方向且未新增失败，在真实采样点则是修复 211 个、新增 22 个。后者覆盖整片重叠区域。K8 的割线超限新增 2 条，K23 净减 2 条，合计不变掩盖了差异。
+
+**诊断**　基线在 11,946 个交接方向上有 799 个失败，全部涉及图域条件，其中仅 12 个方向重建超限。`push` 对应 748 个失败，其中 5 个重建超限。即使交接处重建误差达标，解码落点也可能让下一张图失效。只依赖重建阈值会漏掉大部分失败。
+
+[有向交接](results/landing_claims.csv) · [交接位置与端点](results/landing_boundary.csv) · [逐图割线](results/landing_charts.csv)
+
+#### 其他留出结果
+
+下表每格依次为 Soft 重建误差与图内割线超限数。KS 取 bursts，两列是同一系统的两套权重。Lorenz 汇总 20261218、20261225、20270218、20270225 四组初值，误差取均值，超限数求和。
+
+| 方案 | KS 第一套 | KS 第二套 | Lorenz K8 | Lorenz K23 |
+| --- | ---: | ---: | ---: | ---: |
+| base | 0.011908 / 3,366 | 0.012175 / 3,069 | 0.007427 / 0 | 0.007775 / 4 |
+| land | 0.011540 / 4,255 | 0.011722 / 3,673 | 0.008130 / 375 | 0.008100 / 532 |
+| safe | 0.011889 / 3,361 | 0.012150 / 3,069 | 0.007355 / 0 | 0.007677 / 5 |
+| shield | 0.011694 / 3,296 | 0.012073 / 3,036 | 0.007033 / 20 | 0.007425 / 33 |
+| push | 0.011766 / 3,234 | 0.012101 / 3,044 | 0.007343 / 1 | 0.007708 / 10 |
+
+- 四套权重的共同覆盖检查共有 12,028 个有向样本，只统计越出目标图的次数。`push` 由 1,698 降至 1,575，修复 131 次，新增 8 次。16 组同噪声无条件生成中，`push` 的 Soft 和 Hard 距离均逐组上升，Soft 均值从 0.156979 升至 0.158081，Hard 从 0.158862 升至 0.160040。
+- Circle、Sphere、Torus、Möbius、Klein 各取三组种子。没有时间交接点，`events` 与 `field` 一致。`push` 使 15 组网格的平均 Soft 从 0.0009793 降至 0.0002753。5,282 个有向样本的目标越域从 7 增至 12，其中 Sphere 从 1 增至 2，Torus 从 0 增至 2，Klein 从 5 增至 7。最坏往返导数误差从 0.3881 增至 0.3924。
+- 330 个轨迹和解析网格评分记录中，Soft 与显式逐专家解码后加权的干净输入差为 0，带噪输入最大绝对差低于 $9.54\times10^{-7}$。180 项切换端点复算均通过原生精度检查，双精度最大差低于 $8.19\times10^{-16}$。
+
+[轨迹](results/landing_scores.csv) · [重叠域](results/landing_overlap.csv) · [生成](results/landing_draws.csv) · [解析网格](results/landing_mesh.csv) · [网格拟合](results/landing_mesh_fit.csv) · [精度](results/landing_precision.csv)
+
+#### 11 组时间序列
+
+沿用观测修正的 `relative` 起点。每组从训练集取至多 8,192 个样本拟合，从测试集另取至多 8,192 个样本。只用实测点，不插值。训练时核查每张图内全部非退化点对。测试时在去除重合点的无向 40 近邻图上检查割线。切换边指两端首选专家不同的近邻边，不代表相邻时刻的时间切换。双侧通过要求两位首选专家在两个端点上的逐通道 RMSE 都不超过 0.05。
+
+142 位专家中，38 位在训练子样本上有正余量覆盖。这 38 位分别拟合，空图保留原解码器。139,847,649 条训练割线中，超限数从 29,422 降至 `shield` 的 26,855 和 `push` 的 26,410。两者均未新增训练点超限、割线超限或共享点越域。
+
+| 测试项 | base | shield | push |
+| --- | ---: | ---: | ---: |
+| Soft 重建 RMSE 改善的系统数 | — | 10 / 11 | 5 / 11 |
+| Hard 重建 RMSE 改善的系统数 | — | 9 / 11 | 6 / 11 |
+| 近邻割线超限 / 1,719,230 | 61,348 | 61,325 | 60,870 |
+| 双侧通过的切换边 / 580,132 | 5,022 | 4,730 | 4,793 |
+| Soft 生成距离改善的系统数 | — | 3 / 11 | 7 / 11 |
+| Hard 生成距离改善的系统数 | — | 4 / 11 | 8 / 11 |
+
+`shield` 的 Soft 重建只有 Weather 变差。`push` 的割线超限合计少 478 条，但 Appliances 单组减少了 510 条，其他系统合计反而增加 32 条。两种方案在测试集的双侧通过数均降低。
+
+**覆盖限制**　81,159 个测试点只有 940 个同时落在至少两张图内。按统一的 0.05 误差阈值，即使放开路由，在基线所有专家中任选，也只有 16,236 个点能找到一位达标的专家。Appliances、CAMELSH、SDWPF 在这些样本上均为 0。这个门槛同时受重建精度和数据尺度影响，不能单凭切换失败认定拓扑错误。训练时保住已合格的点对仍不足以解决共同覆盖稀少和样本外重建问题。
+
+[留出测试](results/landing_series_scores.csv) · [训练拟合](results/landing_series_fit.csv) · [起点核验](results/landing_series_guard.csv)
+
 ## 运行设置
 
 每项实验用独立的标签保存到本目录的 out 下。PyTorch 模型文件、数据和逐批日志均留在运行目录。
@@ -3739,6 +3838,59 @@ python transition_gain_report.py
 python metric_report.py
 python shared_surface_report.py
 python plot_transition_gain.py
+```
+
+### 交接位置拟合与逐条保护
+
+复用前面四套训练起点和 BK 中的校准。每个训练目录旁的 `_weights` 目录仅保存拟合的位移场、基线指纹和步长。评测前检查指纹、标签顺序和基线步长。两个方向对照共用同一批评测样本，均在冻结参数后计算。
+
+```bash
+set -e
+source=../..
+for id in ks ksd l8 l23; do
+  case "$id" in
+    ks)  name=ks; start=combinedG/ks/clean ;;
+    ksd) name=ks; start=encodeI/ks/derivative ;;
+    l8)  name=lorenz; start=combinedG/3/clean ;;
+    l23) name=lorenz; start=combinedG/1/clean ;;
+  esac
+  run_landing() {
+    local study=$1
+    shift
+    "${driver[@]}" "studyBK/$id" "$name" "study$study/$id" "$start" --source "$source" "$@"
+  }
+  for script in landing_study landing_shield; do
+    driver=(python "$script.py" tracks)
+    if [[ "$script" == landing_study ]]; then
+      jobs=(FH FI FJ FK FL FM)
+    else
+      jobs=(FO FP FQ FR FS FT)
+    fi
+    first=${jobs[0]}
+    run_landing "$first" --check training
+    saved=(--weights "study$first/${id}_weights")
+    fresh=(--fresh)
+    if [[ "$name" == lorenz ]]; then
+      fresh+=(--seeds 20270218 20270225 20270418 20270425)
+    fi
+    run_landing "${jobs[1]}" "${saved[@]}" --seeds 20261218 20261225
+    run_landing "${jobs[2]}" "${saved[@]}" "${fresh[@]}"
+    run_landing "${jobs[3]}" "${saved[@]}" --check overlap --seeds 20270218 20270225
+    run_landing "${jobs[4]}" "${saved[@]}" --check double
+    run_landing "${jobs[5]}" "${saved[@]}" --sample --seeds 9301 9302 9303 9304
+  done
+  driver=(python landing_check.py)
+  run_landing FV --weights "studyFH/${id}_weights,studyFO/${id}_weights"
+done
+for seed in 1 4 5; do
+  args=(circle sphere torus klein mobius --seed "$seed")
+  python landing_study.py mesh studyFN "${args[@]}"
+  python landing_shield.py mesh studyFU "${args[@]}"
+done
+python landing_series.py studyFW sdwpf traffic ettm1 solar ausgrid camel etth1 pedestrian london weather appliances --source "$source"
+python landing_report.py
+python landing_series_report.py
+python plot_landing.py
 ```
 
 ### 特征混合辅助项对照
