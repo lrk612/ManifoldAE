@@ -1756,6 +1756,43 @@ Klein 的 5 号专家在不校正和只校正训练点时均有 4 条导数翻�
 
 [三个种子与全部对照](results/probe_scores.csv) · [分时带噪响应](results/probe_noise.csv) · [逐专家网格](results/probe_cells.csv) · [训练约束](results/probe_constraints.csv) · [点对、往返与三图复合](results/probe_overlap.csv)
 
+### 换图出域和共享逆映射的切向监督
+
+固定上节限幅模型的门控、专家坐标和 $U_k$ 阈值。对解析网格上每个 $x\in U_i\cap U_j$，记 $R_i(x)=\psi_i(\phi_i(x))$。如果 $R_i(x)$ 的门控分数满足 $\max_l s_l(R_i(x))-s_j(R_i(x))\ge 0.5$，就把这次 $i\to j$ 记为出域。该检查衡量门控的候选资格，不能证明重建点在真实流形上。
+
+在测试网格上，将残差 $r=R_i(x)-x$ 分为 $r_T=B_xB_x^\top r$ 和 $r_N=r-r_T$。对 73 次出域分别给门控输入 $x+r_T$ 与 $x+r_N$。有 62 次只有切向分量可单独复现，3 次只有法向分量可单独复现，1 次两种都可复现，7 次两种都无法单独复现。Torus 的 26 次均属于第一类。出域前到阈值的分数余量小于 0.05 的有 44 次。分量测试描述冻结模型在两个偏移方向的响应，门控的非线性使两种响应不一定相加。
+
+训练时只用观测近邻。对归一化训练点 $x$，用 32 个近邻的 PCA 基和局部二次拟合在中心的一阶项估计切平面，正交化得到 $\widehat B_x$。令 $\ell_x$ 为最远邻居距离的四分之一。只求解共享解码器末层的线性系数 $W$，其中 $F_i$ 包含冻结的专家编解码和共享 Fourier 特征。目标为
+
+$$
+\sum_{x,i} w_{xi}
+\left(\|F_i(x)W-x\|^2+
+\frac{\ell_x^2}{d}\|D F_i(x)[\widehat B_x]W-\widehat B_x\|_F^2\right)
++10^{-7}\|W\|_F^2 .
+$$
+
+位置项让同一点在解码后回到原处。导数项要求沿切平面的小位移在编解码后保持方向和大小。两项沿用相同的候选域权重。训练时把方向导数作为额外行加入最小二乘，采样时不计算切平面。重建与去噪都继续按 $\sum_k g_k D(A_k(h))$ 计算 Soft。
+
+![固定门控和局部坐标，在两种宽度下比较位置与切向监督](results/overlap_fit.png)
+
+图中的 384、768 是共享逆映射使用的 Fourier 频率数。加宽时保留全部原频率，补充一组同尺度随机频率。四组均使用限幅后的坐标和双精度拟合。另保留限幅模型原有的解码权重作为采样对照。图中出域次数跨种子和曲面求和，三图导数误差取最大值，Soft NRMSE 对 12 组等权平均。
+
+| 解码器 | 出域次数 / 10,650 | 三图导数最大相对误差 | 往返导数最大误差 | Hard NRMSE | Soft NRMSE | 带噪 v 损失 | Soft W1 | Hard W1 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 限幅模型原权重 | 73 | 0.9196 | 1.1332 | 0.000697 | 0.000710 | 3.6688 | 0.064437 | 0.064628 |
+| 384 位置 | 68 | 0.9261 | 1.1378 | 0.000692 | 0.000708 | — | — | — |
+| 384 位置和切向 | 52 | 0.4582 | 0.7859 | 0.000515 | 0.000586 | 3.6611 | 0.064410 | 0.064592 |
+| 768 位置 | 82 | 0.7524 | 2.4747 | 0.001197 | 0.001191 | — | — | — |
+| 768 位置和切向 | 45 | 0.4873 | 0.6550 | 0.000297 | 0.000413 | 3.8750 | 0.064352 | 0.064546 |
+
+表内重建使用双精度的干净端点。横线表示该对照只做了几何检查。两种宽度的切向版本各跑了 12 组完整采样，每组 Soft、Hard 各 5,000 点，干净与带噪首批的显式混合检查最大差均为零。8,524 处切换的双侧位置均通过阈值。扩大到局部邻域后，384 频率版本在 Klein 种子 1 有 1 处未通过，768 频率版本全部通过。
+
+在 768 频率和切向监督下，四个曲面的 Hard、Soft 重建在每个训练种子上都优于原权重。出域剩余 Torus 17 次和 Klein 28 次。Klein 三个种子的带噪损失均上升，三图导数误差的最大值为 0.4873。Torus 的最大值从原权重的 0.9196 降到 0.1638。额外将重叠观测的权重乘 4，同时将域外衰减率从 4 调到 16、权重下限改为 $10^{-7}$，两种宽度的切向版本分别有 54 和 66 次出域。这个组合未进一步降低出域次数。
+
+**只用低维坐标的解码修正。** 固定原代码 $z$，从 $u_0=z$ 开始，令 $u_{m+1}=z+S(u_m-\phi_i(\psi_i(u_m)))$，用 $\psi_i(u_m)$ 输出观测。$S$ 沿用坐标限幅公式，半径为训练候选域上最大重编码残差的两倍，下限 $10^{-6}$。修正不读取原观测，也不重新路由。对 768 频率的切向版本，0、1、3 步的出域数为 45、37、37，三步后 Torus 11 次、Klein 26 次。384 频率版本在 Klein 上从 25 次增至 36 次。这一对照只测了干净重建和换图资格，未对迭代后的导数和采样作结论。
+
+[逆映射对照与出域分解](results/overlap_ablation.csv) · [采样与切换](results/overlap_test.csv) · [低维迭代](results/overlap_return.csv)
+
 ## 运行设置
 
 每项实验用独立的标签保存到本目录的 out 下。PyTorch 模型文件、数据和逐批日志均留在运行目录。
@@ -2425,10 +2462,16 @@ for name in sphere torus mobius klein; do
     if [[ $seed == 1 ]]; then ctrl=orientR/$name; fi
     python domain_overlap.py "$tag" "$saved" "$ctrl" boundX/$id
     python domain_refine.py "$tag" "$saved" boundX/$id --grid 384
+    python overlap_inverse.py "$tag" "$saved" overlapYa/$id --source "$source"
+    python overlap_inverse.py "$tag" "$saved" overlapYd/$id --source "$source" --refit-only
+    python overlap_sample.py "$tag" "$saved" overlapYb/$id --source "$source"
+    python overlap_return.py "$tag" "$saved" overlapYc/$id --source "$source"
   done
 done
 python probe_report.py
 python plot_probe.py
+python overlap_report.py
+python plot_overlap.py
 ```
 
 ### 特征混合辅助项对照
