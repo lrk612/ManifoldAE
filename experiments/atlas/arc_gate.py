@@ -112,7 +112,7 @@ def variation(old,edges,budget):
     return lambda delta:(slope(delta).abs()-limit).relu().square().sum()
 
 
-def optimize(archive,group,all_roots,budget,guard,steps,*,edges=None,nearby=False):
+def optimize(archive,group,all_roots,budget,guard,steps,*,edges=None,nearby=False,block=None):
     k,p,s,e,ids,t = group
     r,b,j = targets(group,budget)
     train,old,error = archive
@@ -124,7 +124,10 @@ def optimize(archive,group,all_roots,budget,guard,steps,*,edges=None,nearby=Fals
         return (train[:0],train[:0,0],train.new_empty((0,K)),budget),dict(targets=0,kernels=0)
     u,initial,index = p[r,b],s[r,b],k[r]
     c,w,allowed = basis(train,u,index,K)
-    op = lambda a: features(a,c,w).float()
+    def op(a):
+        if block is None:
+            return features(a,c,w).float()
+        return torch.cat([features(q,c,w).float() for q in a.split(block)])
     anchors = op(train)
     points = op(u.flatten(0,1))
     where,original,labels = all_roots
@@ -171,10 +174,10 @@ def optimize(archive,group,all_roots,budget,guard,steps,*,edges=None,nearby=Fals
     return (c,w,weights,budget),dict(targets=len(r),kernels=len(c))
 
 
-def attach(base,params):
+def attach(base,params,*,limit=2.):
     net = copy.deepcopy(base)
     c,w,v,budget = params
-    if not (0.<budget<=2.) or not ((v>=0)&torch.isfinite(v)).all() or not (w>0).all():
+    if not (0.<budget<=limit) or not ((v>=0)&torch.isfinite(v)).all() or not (w>0).all():
         raise ValueError('Invalid routing penalty.')
     net.moe.gate = Penalty(net.moe.gate,c,w,v,budget).to(next(net.parameters()))
     return net.eval()

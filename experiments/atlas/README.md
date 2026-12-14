@@ -3021,6 +3021,72 @@ Lorenz 的误差取两组初值的等权均值，交接和交点取合计。KS �
 
 [八段筛选](results/arc_fine_search.csv) · [积分](results/arc_fine_orbits.csv) · [交点](results/arc_fine_changes.csv) · [必要条件](results/arc_fine_bounds.csv) · [汇总](results/arc_fine_gates.csv) · [新初值交接](results/arc_fine_scores.csv)
 
+### 其他专家能学会接手原本无法分开的点吗？
+
+**KS 上，原先无备选的 170 对碰撞中，146 对学出了合格备选，39 对实际完成了换图。** 换图后有新碰撞，普通切换处也更容易失败。Lorenz 的两组留出初值上，原本每一对碰撞都有可用备选，只调整门控就能消除大部分碰撞。两类系统的限制不同。
+
+![接收专家的重建能力、实际换图和图内割线](results/receiver.png)
+
+#### 固定坐标，分别改变逆映射和路由
+
+沿用 $d=2$ 和分数差小于 0.5 的图域。冻结扩散特征及各专家编码器。对每张图的所有候选点逐元素检查坐标未变。训练只从观测轨迹求交，每条时间边分四段，检索余量为 8。留出检索分八段。KS 使用 428 条扰动轨迹的 Hermite 插值，另报常规轨迹。Lorenz 使用两组新初值 20270627、20270704，在原始连续积分输出上重新求根。有限检索可能漏掉其他交点。
+
+1. 每个训练交点选一侧和一个接收专家。按该侧的交点及边上五处采样的最大误差、所需分数改变量，以及能否稳定成为次选来排序。按原专家、接收专家和时间边去重。在接收专家的白化坐标上放置至多 96 个径向基函数，学习逆映射的残差。设 $F,A$ 分别是新增五个位置和原图域训练帧的基函数值，$R$ 是新增位置的观测减去原重建，求解
+   $$
+   \min_W \|FW-R\|_F^2+4\|AW\|_F^2+0.1\|W\|_F^2.
+   $$
+   推理时逆映射只接收本专家的二维坐标。
+2. `inverse` 只改逆映射。`wide` 只降低原图分数，最大降幅为 8。`fixed` 使用 `wide` 的同一门控及 `inverse` 的逆映射。`target` 根据新逆映射重新拟合单向门控。`control` 换成无放回配对的非冲突训练边，剔除冲突边及与它共享端点的边，保持原专家、接收专家和样本数一致。`frame` 对每个训练帧拟合误差最小的非首选专家。后两项分别重拟合单向门控。
+3. 双向门控允许同时降低原图和提高接收图分数。每个分数增量为 $4\tanh(\cdot)$ 乘以随噪声衰减的因子，任意两图的分数差最多改变 8。候选接收者须在六处都满足误差不超过 0.05，且所需分数差改变量小于 7.98。额外加权原来没有准确备选的训练交点。用 Adam 训练 200 步。`signed` 保留原逆映射，`teach` 使用定向拟合的逆映射。两组各自重算标签和训练门控，单向与双向同时改变了目标和权重。
+4. `old` 保护原图域，`union` 保护原图域与 `target` 图域的并集，均沿用 `target` 门控。要求原先合格的训练帧以及观测和白化坐标两种 24 近邻图并集上的合格割线继续达标。投影后沿同一方向缩小改变量，回放检查所有受保护的约束。`safe` 使用 `union` 逆映射重新训练双向门控。门控变化后不再保证训练域相同。
+
+四组按 KS A、KS B、Lorenz K8、K23 分别匹配 1,906、1,836、365、422 对训练边，均匹配成功。K23 两组边的原专家及接收专家误差标准化均值差仍达 0.394、−0.424。KS A、B 在原交点上缺少准确备选的数量依次为 `base` 66、104，`target` 3、22，`control` 10、15，`frame` 13、19。扩大专家训练范围本身就有作用，两组均未显示定向训练稳定胜过配对对照。
+
+#### 从可用备选到实际交接
+
+“原无备选”要求原碰撞专家以外的所有专家在交点两侧误差都大于 0.05。“新增备选”指其中至少一侧变得可由其他专家准确重建。“实际接手”还要求原图至少退出一侧，且两侧实际首选均达标。这个定义只检查两个交点位置。新增备选不计原来已有备选、后来又失去备选的点，KS A 另有 1 对这样的点。
+
+| KS 扰动 | 门控与逆映射 | 原无备选 | 新增备选 | 实际接手 | 移除 / 新增碰撞 | 剩余碰撞 | 有向交接失败 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| A | base | 66 | 0 | 0 | 0 / 0 | 246 | 65/286 |
+| A | target | 66 | 64 | 0 | 15 / 29 | 260 | 96/354 |
+| A | teach | 66 | 64 | 11 | 67 / 67 | 246 | 261/562 |
+| A | safe | 66 | 4 | 0 | 59 / 61 | 248 | 399/652 |
+| B | base | 104 | 0 | 0 | 0 / 0 | 246 | 65/286 |
+| B | target | 104 | 82 | 0 | 13 / 2 | 235 | 78/310 |
+| B | teach | 104 | 82 | 28 | 70 / 42 | 218 | 279/580 |
+| B | safe | 104 | 0 | 0 | 29 / 31 | 248 | 363/592 |
+
+有向交接在每个门控自身的可见切换处双向评估。源图解码后须仍在两张图的有效域且误差达标。测试割线检查同图内所有不同观测点对，残差差值的范数若不小于观测差值的范数就记为一次超限。图中按每百万个同图帧对归一化。超限表示该充分条件未通过，不能据此认定发生了坐标碰撞。
+
+在完全相同的 `wide` 门控下，仅更换逆映射，KS 两组的割线超限从 3,328、3,210 增至 7,503、5,533。保护训练并集后，`target` 到 `union` 在相同门控下从 7,754、5,835 降到 3,687、3,098，同时失去大部分新备选。即使训练保护未引入任何新增失败，KS 常规测试轨迹的超限仍从基线 0、0 增至 294、150。
+
+#### 留出重建与生成
+
+| 系统 | Soft 重建 base → teach | Hard 重建 base → teach | 换图导数误差 P95 base → teach | 图域连通分量 base → teach |
+| --- | ---: | ---: | ---: | ---: |
+| KS A | 0.011908 → 0.012223 | 0.012353 → 0.012989 | 0.557 → 4.616 | 9 → 36 |
+| KS B | 0.012175 → 0.014393 | 0.012295 → 0.013465 | 0.547 → 6.506 | 9 → 46 |
+| Lorenz K8 | 0.007703 → 0.007337 | 0.007647 → 0.007014 | 0.187 → 0.166 | 22 → 25 |
+| Lorenz K23 | 0.007906 → 0.007658 | 0.007818 → 0.006807 | 0.142 → 0.125 | 60 → 61 |
+
+KS 报扰动轨迹。Lorenz 对两组初值的误差及各组 P95 取均值。连通分量在时间边与 8 近邻边组成的图上计算，按专家和初值组求和。双向门控在 Lorenz 降低了碰撞和交接失败，仍有图域分裂。固定坐标后，改变逆映射无法分开同图内已有的相同坐标。
+
+四套模型分别用 9501 至 9504 的相同初始噪声配对采样。下表是各自四次生成距离的均值，越低越好。
+
+| 系统 | Soft base | Soft signed | Soft teach | Hard base | Hard signed | Hard teach |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| KS A | 0.143879 | 0.143776 | 0.143892 | 0.144157 | 0.144211 | 0.144262 |
+| KS B | 0.177311 | 0.176899 | 0.176618 | 0.178408 | 0.178197 | 0.178218 |
+| Lorenz K8 | 0.125565 | 0.125544 | 0.125546 | 0.127178 | 0.127174 | 0.127183 |
+| Lorenz K23 | 0.124497 | 0.124534 | 0.124492 | 0.122906 | 0.122923 | 0.122902 |
+
+`teach` 在 16 个配对中 Soft 有 10 个降低，Hard 有 7 个降低。KS B 的 Soft 均值下降但只有 1 个种子降低。当前证据不足以支持生成稳定改善。96 组留出检查中，Soft 前向与逐专家解码后加权的最大绝对差在干净及加噪输入上均小于 $10^{-6}$。
+
+[检索](results/receiver_search.csv) · [复核](results/receiver_sites.csv) · [配对](results/receiver_match.csv) · [逆映射](results/receiver_fit.csv) · [训练覆盖](results/receiver_coverage.csv) · [单向门控](results/receiver_routes.csv) · [保护](results/receiver_protect.csv) · [保护后覆盖](results/receiver_protected_coverage.csv) · [双向标签](results/receiver_offers.csv)
+
+[换图与交点](results/receiver_roots.csv) · [重建与交接](results/receiver_scores.csv) · [连通性](results/receiver_components.csv) · [配对采样](results/receiver_samples.csv)
+
 ## 运行设置
 
 每项实验用独立的标签保存到本目录的 out 下。PyTorch 模型文件、数据和逐批日志均留在运行目录。
@@ -4090,6 +4156,55 @@ python landing_series.py studyFW sdwpf traffic ettm1 solar ausgrid camel etth1 p
 python landing_report.py
 python landing_series_report.py
 python plot_landing.py
+```
+
+### 在相同二维坐标上学习接收专家
+
+在 `experiments/atlas` 下运行。`SOURCE` 和 `studyBK` 见下一节。训练只读训练轨迹的 `studyHF`，留出求交结果只进入评测。
+
+```bash
+set -e
+source=${SOURCE:-../..}
+for id in ks ksd l8 l23; do
+  case "$id" in
+    ks)  name=ks; start=combinedG/ks/clean ;;
+    ksd) name=ks; start=encodeI/ks/derivative ;;
+    l8)  name=lorenz; start=combinedG/3/clean ;;
+    l23) name=lorenz; start=combinedG/1/clean ;;
+  esac
+  run_receiver() {
+    local entry=$1 job=$2
+    shift 2
+    python "$entry.py" "studyBK/$id" "$name" "study$job/$id" "$start" --source "$source" "$@"
+  }
+  held=(--seeds 20270627 20270704)
+  samples=(--sample --seeds 9501 9502 9503 9504)
+  fit=(--train --search "studyHF/$id")
+  nets=(--decoders "studyHI/$id" --weights "studyHJ/$id")
+  guards=("${nets[@]}" --projection "studyHO/$id")
+  gates=("${guards[@]}" --offer "studyHP/$id")
+  audit=(--search "studyHG/$id" --sites "studyHH/$id" "${held[@]}")
+
+  run_receiver arc_search HF --train --parts 4 --buffer 8
+  run_receiver receiver_fit HI "${fit[@]}"
+  run_receiver receiver_gate HJ "${fit[@]}" --decoders "studyHI/$id"
+  run_receiver receiver_project HO "${nets[@]}" "${fit[@]}"
+  run_receiver receiver_offer HP "${guards[@]}" "${fit[@]}"
+
+  run_receiver arc_search HG --parts 8 --buffer 8 "${held[@]}"
+  run_receiver receiver_sites HH --search "studyHG/$id" "${held[@]}"
+  run_receiver receiver_eval HK "${nets[@]}" "${held[@]}"
+  run_receiver receiver_eval HL "${nets[@]}" "${samples[@]}"
+  run_receiver receiver_audit HM "${nets[@]}" "${audit[@]}"
+  run_receiver receiver_audit HN "${nets[@]}" "${fit[@]}"
+  run_receiver receiver_check HQ "${gates[@]}" "${held[@]}"
+  run_receiver receiver_check HR "${gates[@]}" "${audit[@]}"
+  run_receiver receiver_check HS "${gates[@]}" "${fit[@]}"
+  run_receiver receiver_check HT "${gates[@]}" "${samples[@]}"
+done
+python receiver_archive_report.py
+python receiver_report.py
+python plot_receiver.py
 ```
 
 ### 用训练轨迹上的坐标碰撞指导门控

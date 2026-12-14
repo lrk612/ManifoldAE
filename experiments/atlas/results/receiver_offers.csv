@@ -1,0 +1,13 @@
+case,tag,targets,recovered,kernels
+ks,signed,1563,0,1138
+ks,teach,1867,193,1301
+ks,safe,1620,5,1165
+ksd,signed,1263,0,910
+ksd,teach,1685,333,1176
+ksd,safe,1267,2,914
+l8,signed,381,0,295
+l8,teach,381,0,292
+l8,safe,381,0,292
+l23,signed,545,0,403
+l23,teach,545,0,403
+l23,safe,545,0,403
