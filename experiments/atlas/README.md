@@ -3178,6 +3178,82 @@ Lorenz 上的变化在两组新初值分别成立。`motion` 减少了检出的�
 
 [交点示例](results/edge_trace.csv) · [分离约束](results/edge_fit.csv) · [绕数检查](results/edge_windows.csv) · [速度与重建](results/edge_flow.csv) · [重新求根](results/edge_roots.csv) · [逐点保护](results/edge_overlap.csv) · [交接与重建](results/edge_scores.csv) · [配对采样](results/edge_samples.csv)
 
+### 训练点对全部受到保护后，连续轨迹还会相交吗？
+
+**仍会相交。** 在全部 39 张图上，逐图重建均方根误差都没有增加，原来通过检验的训练点和点对也没有新增超限。用更新后的编码器独立求根，Lorenz 两组的交点数下降，KS 两组验证轨迹的交点数上升。以下实验均固定门控、解码器和二维瓶颈。
+
+![Lorenz 两条时间边在图内相交，以及固定交点后提高时间分辨率的检出率](results/trust_density.png)
+
+左图取 Lorenz K8 第 4 号专家。初值组 `20270725` 中，轨迹 0 的第 174 帧后 0.5431 步与轨迹 2 的第 1059 帧后 0.4223 步相遇，帧和轨迹从零计。两处观测的归一化距离为 0.0580。实心点是原始采样时刻，空心点标记两条曲线在局部坐标中的交点。例子从四个端点都通过检验的交点中，按两段方向、长度及交点离端点的距离选取，便于观察。
+
+#### 训练约束
+
+对同一张图内的两点，用重建残差 $r(x)=\psi_k(\phi_k(x))-x$ 定义割线比值
+
+$$
+\rho(x,y)=\frac{\lVert r(x)-r(y)\rVert}{\lVert x-y\rVert}.
+$$
+
+若 $x\ne y$ 且 $\phi_k(x)=\phi_k(y)$，二者解码结果相同，必有 $\rho=1$。反过来，$\rho\ge 1$ 只能提示风险。逐点检验沿用归一化误差不超过 0.05，割线检验要求 $\rho<1$，跳过距离不超过 $10^{-12}$ 的点对。重叠点按其所属的每张图分别计数。训练回放包含 132,869 个图内点、543,594,241 个无序点对，基线已有 50,157 对超限。分别统计新超限和恢复合格的点对，保留点对身份。
+
+沿用 `inner` 的时间增量目标和图内修正基底。每个专家用同一训练基底，重叠区的修正及其一阶导数均为零。训练过程不读交点、真实方程或留出数据。
+
+- `budget` 在原目标中加逐图约束。令 $u$ 为编码修正系数，$J$ 为该图重建输出对系数的导数，$r$ 为原残差向量，要求 $2r^TJu+1.1\lVert Ju\rVert^2\le 0$。二次项预留 10% 余量。解码非线性仍会让 KS 两组各有一张图的实际误差上升。
+- `ray` 保持方向，按最先失效的原合格点、割线或该图整体误差缩短步长。每次重算实际解码输出，最多缩短五次，仍不合格则回退。
+- `project` 在候选系数处，对新增超限点和至多 192 对最严重的新增超限割线，线性化误差范数，加入保留零更新的半空间约束，再求解。最多四轮，最后执行相同的非线性回放与缩步。
+
+| 模型 | 训练新增超限点对 inner / budget / ray / project | 恢复合格 ray / project | project 相对 inner 的坐标改变量 | 训练交点 base → project |
+|---|---:|---:|---:|---:|
+| KS A | 16,283 / 8,089 / 0 / 0 | 1 / 91 | 25.3% | 2,672 → 2,675 |
+| KS B | 15,941 / 8,281 / 0 / 0 | 0 / 263 | 29.0% | 2,601 → 2,605 |
+| Lorenz K8 | 60 / 1 / 0 / 0 | 0 / 0 | 5.9% | 479 → 480 |
+| Lorenz K23 | 119 / 10 / 0 / 0 | 0 / 0 | 8.3% | 576 → 554 |
+
+坐标改变量是逐图白化坐标位移范数比的算术平均。每张图都发生了非零更新，Lorenz 能保留的改变量很小。独立加载系数逐图复核训练样本，实际误差和约束计数与拟合记录一致。训练交点沿用每步四段的搜索。
+
+#### 从离散样本到连续交点
+
+KS 采用验证扰动轨迹的 Hermite 插值，Lorenz 采用 `20270725`、`20270801` 两组独立初值的连续数值解。每步用 16 段筛查并重新求根。计数仅包括检索到的同图横截交点，无法保证找到全部根。离散点对列统计整个留出图域，最后两列只检查每个交点所在两条时间边的四个端点。
+
+| 模型 | 交点 base → project | project 新超限 / 恢复的点对 | 四个端点都在图内且四组跨边点对可测 | 其中点误差和四组割线全合格 |
+|---|---:|---:|---:|---:|
+| KS A | 297 → 302 | 1 / 13 | 299 | 278 |
+| KS B | 283 → 287 | 1 / 1 | 284 | 270 |
+| Lorenz K8 | 317 → 310 | 0 / 0 | 236 | 236 |
+| Lorenz K23 | 307 → 287 | 4 / 0 | 248 | 243 |
+
+右图固定 Lorenz 的交点和模型，取每个根所在的两段更小的时间区间，仍只比较四组跨边端点。若有一组有效点对 $\rho\ge 1$ 就计为检出，分母为所有已找到的交点。每步从 1 段增加到 64 段时，K8 从 0/310 增至 128/310，K23 从 4/287 增至 182/287。到 64 段时，仍有 180 和 104 个交点的四个端点都在图内且全部通过点和割线检查。真实方程仅用于评测。此处用已知根选择检查区间，不能当成盲检准确率。
+
+#### 原始采样能提供什么线索？
+
+只给每个专家连续两帧的低维坐标，先独立计算不共享端点的线段交叉。再与相同专家、相同时间边对的连续求根记录核对。严格规则要求两条边的四个端点都在图内，宽松规则要求每条边至少一个端点在图内。同一对时间边可能有多个根，本表对边对去重。召回率以精细搜索发现的边对为分母，匹配率以线段给出的候选数为分母。未匹配的边对仍可能有精细搜索漏掉的根。
+
+| 模型 | 已确认边对 | 严格规则匹配 / 候选 | 宽松规则匹配 / 候选 | 宽松召回率 | 宽松匹配率 |
+|---|---:|---:|---:|---:|---:|
+| KS A | 284 | 225 / 779 | 227 / 816 | 79.9% | 27.8% |
+| KS B | 267 | 227 / 777 | 230 / 815 | 86.1% | 28.2% |
+| Lorenz K8 | 310 | 213 / 8,898 | 283 / 10,427 | 91.3% | 2.7% |
+| Lorenz K23 | 287 | 218 / 12,897 | 255 / 17,528 | 88.9% | 1.5% |
+
+线段相交适合缩小后续搜索范围。若直接把每个候选都当成折叠进行惩罚，Lorenz 上绝大多数约束将落在没有确认交点的边对上。仅保护离散点对同样会遗漏大量真实交点。下一步应在训练观测上检验局部弧段能否稳定区分这两种情况。
+
+#### 交接与生成
+
+在全部留出组上，逐个检查 25,046 个有向切换记录和 23,908 个有向重叠记录，`budget`、`ray`、`project` 的源图编码和解码结果与基线逐元素相同。原有的 1,912 次切换检验失败和 4,356 次重叠检验失败也原样保留。该约束不会修复原有接缝。84 组模型与数据组合均核验了 Soft 推理，显式逐专家解码再加权与代码输出在干净和带噪输入上的最大绝对差分别为 $9.54\times 10^{-7}$ 和 $8.35\times 10^{-7}$ 以内。
+
+四个配对采样种子为 9501 至 9504。表中为平均生成距离，数值越小越好。
+
+| 模型 | Soft 基线 | Soft project | Hard 基线 | Hard project |
+|---|---:|---:|---:|---:|
+| KS A | 0.143879 | 0.143878 | 0.144158 | 0.144156 |
+| KS B | 0.177311 | 0.177317 | 0.178408 | 0.178412 |
+| Lorenz K8 | 0.125565 | 0.125483 | 0.127178 | 0.127096 |
+| Lorenz K23 | 0.124497 | 0.124509 | 0.122906 | 0.122921 |
+
+生成距离变化小且方向不一致。两套 KS 模型共享数据，两套 Lorenz 模型共享初值。这些结果不能推断跨系统普遍改善，也不构成图册合法性的证明。
+
+[逐图拟合](results/trust_fit.csv) · [点与割线回放](results/trust_summary.csv) · [重新求根](results/trust_roots.csv) · [端点检验](results/trust_corners.csv) · [时间细分](results/trust_density.csv) · [局部坐标示例](results/trust_trace.csv) · [线段盲筛](results/trust_chords.csv) · [重建与交接](results/trust_scores.csv) · [重叠区](results/trust_overlap.csv) · [配对采样](results/trust_samples.csv)
+
 ## 运行设置
 
 每项实验用独立的标签保存到本目录的 out 下。PyTorch 模型文件、数据和逐批日志均留在运行目录。
@@ -4247,6 +4323,53 @@ python landing_series.py studyFW sdwpf traffic ettm1 solar ausgrid camel etth1 p
 python landing_report.py
 python landing_series_report.py
 python plot_landing.py
+```
+
+### 逐图限制重建误差与割线回放
+
+在 `experiments/atlas` 下运行，沿用下一节的 `studyBK` 和训练所得的 `studyIM`。只有 `trust_fit` 拟合参数，其余命令读取固定权重。
+
+```bash
+set -e
+source=${SOURCE:-../..}
+for id in ks ksd l8 l23; do
+  case "$id" in
+    ks)  name=ks; start=combinedG/ks/clean ;;
+    ksd) name=ks; start=encodeI/ks/derivative ;;
+    l8)  name=lorenz; start=combinedG/3/clean ;;
+    l23) name=lorenz; start=combinedG/1/clean ;;
+  esac
+  trust() {
+    local entry=$1 job=$2
+    shift 2
+    python "$entry.py" "studyBK/$id" "$name" "study$job/$id" "$start" --source "$source" "$@"
+  }
+  controls=(--weights "studyIM/$id" --tags inner guided)
+  trial=(--weights "studyJC/$id" --tags budget ray project)
+  all=("${trial[@]}" --original "studyIM/$id")
+  held=(--seeds 20270711 20270718 20270725 20270801)
+
+  trust trust_audit JA "${controls[@]}" --train
+  trust trust_audit JB "${controls[@]}" "${held[@]}"
+  trust trust_fit JC --train --original "studyIM/$id"
+  trust trust_audit JD "${trial[@]}" --train
+  trust trust_audit JE "${trial[@]}" "${held[@]}"
+  trust edge_eval JF "${trial[@]}" --sample --seeds 9501 9502
+  trust edge_eval JG "${trial[@]}" --sample --seeds 9503 9504
+  trust trust_check JH "${all[@]}" --roots --train --parts 4 --buffer 0.5
+  trust trust_check JI "${all[@]}" --roots --parts 16 --buffer 0.5 "${held[@]}"
+  trust trust_check JJ "${all[@]}" "${held[@]}"
+  trust edge_overlap JK "${trial[@]}" "${held[@]}"
+  trust trust_probe JL --weights "studyJC/$id" --tags project --parts 16 --buffer 0.5 "${held[@]}"
+  trust trust_chords JO --weights "studyJC/$id" --tags project --parts 16 --buffer 0.5 \
+    --seeds 20270725 20270801
+  if [[ $name == lorenz ]]; then
+    trust trust_density JN --weights "studyJC/$id" --tags project --parts 16 --buffer 0.5 \
+      --seeds 20270725 20270801
+  fi
+done
+python trust_report.py
+python plot_trust.py
 ```
 
 ### 修改编码后重新求交与复核
