@@ -48,7 +48,7 @@ def winners(s):
     return .5*(s.softmax(1)+member/member.sum(1,keepdim=True))
 
 
-def fit(net,x,obs,p,v,pair,unit,ts,repair,cfg):
+def fit(net,x,obs,p,v,pair,unit,ts,repair,cfg,extra=None):
     net.requires_grad_(False)
     torch.manual_seed(cfg.seed)
     base,moe = net.autoencoder,net.moe
@@ -87,6 +87,8 @@ def fit(net,x,obs,p,v,pair,unit,ts,repair,cfg):
         seam = penalty(moe.gate(encode(net,r)),pair[j].repeat_interleave(2,0))
         # Same draws and point/tangent objectives in both arms. Only re-entry differs.
         loss = rec+.1*distill+position+.02**2*slope+float(repair)*.02**2*seam
+        if extra is not None:
+            loss = loss+extra(h[i],y,obs[i],j)
         loss.backward()
         opt.step()
         return torch.stack([rec,distill,position,slope,seam]).detach()
