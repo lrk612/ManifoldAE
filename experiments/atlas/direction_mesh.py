@@ -105,7 +105,7 @@ def inputs(name,device,seed):
 
 
 @torch.no_grad()
-def run(name,cfg,builder=None):
+def run(name,cfg,builder=None,*,moving=False):
     dest = OUT/cfg.tag/str(cfg.seed)/name
     dest.mkdir(parents=True,exist_ok=False)
     net,x,_,_,ts = inputs(name,cfg.device,cfg.seed)
@@ -125,7 +125,11 @@ def run(name,cfg,builder=None):
     pts = torch.as_tensor(obs,device=x.device)@pr.T
     Q = torch.linalg.qr(pr@torch.as_tensor(basis,device=x.device),mode='reduced').Q
     scale = len(pts)**.5/(pts-pts.mean(0)).norm()
-    matches = same_cover(models,pts[:256].float(),ts)
+    # A routing experiment changes support intentionally. Still check every Soft output.
+    if moving:
+        matches = {k:same_cover({k:m},pts[:256].float(),ts)[k] for k,m in models.items()}
+    else:
+        matches = same_cover(models,pts[:256].float(),ts)
     rows = []
     for tag,model in models.items():
         noisy = explicit(model,x[:128],ts)
@@ -145,7 +149,7 @@ def run(name,cfg,builder=None):
     table(dest/'metrics.csv',rows)
 
 
-def main(builder=None):
+def main(builder=None,*,moving=False):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('tag')
     p.add_argument('names',nargs='+',choices=SHAPES)
@@ -156,7 +160,7 @@ def main(builder=None):
     cfg = p.parse_args()
     torch.set_num_threads(1)
     for name in cfg.names:
-        run(name,cfg,builder)
+        run(name,cfg,builder,moving=moving)
 
 
 if __name__=='__main__':
