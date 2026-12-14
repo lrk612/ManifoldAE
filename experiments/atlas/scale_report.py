@@ -75,13 +75,13 @@ def draws(root,case,name,K,tags,study,seeds):
             yield dict(case=case,study=study,**r,**delta)
 
 
-def gather(root,tags=TAGS,chord=False):
+def gather(root,tags=TAGS,chord=False,*,studies=SPLITS,sampling=None,unguarded=(),replay=None):
     data = dict(scores=[],charts=[],boundary=[],draws=[])
     training = {}
     for case,K in CASES.items():
         name = 'ks' if case.startswith('ks') else 'lorenz'
         experts = tuple(map(str,range(K)))
-        for study,systems in SPLITS.items():
+        for study,systems in studies.items():
             splits = systems[name]
             if chord:
                 study = {'BL':'BU','BM':'BV'}[study]
@@ -98,7 +98,7 @@ def gather(root,tags=TAGS,chord=False):
                         or split=='extra' and int(r['switches'])!=4):
                     raise ValueError('Wrong model, training pool or KS transition window.')
                 base = scores[split,'base']
-                check_test(r,base,splits[split],group)
+                check_test(r,base,splits[split],group,guarded=tag not in unguarded)
                 if (int(r['rescued'])>int(base['owner_bad'])
                         or int(r['damaged'])>int(r['n'])-int(base['owner_bad'])
                         or tag=='base' and (int(r['rescued']) or int(r['damaged']))):
@@ -118,11 +118,11 @@ def gather(root,tags=TAGS,chord=False):
                 data['scores'].append(dict(**info,**r,**aggregate(group)))
                 for policy in POLICIES:
                     side = boundary[split,tag,policy]
-                    validate(side,r)
+                    validate(side,r if replay is None else replay(case,side,r))
                     compare(side,boundary[split,tag,'line'],' '.join((*ENDPOINTS,'side_max','gap_max')),0.)
                     compare(side,boundary[split,'base',policy],'switches inside valid interrupted eq_error',0.)
                     data['boundary'].append(dict(**info,K=K,d=2,name=name,**side))
-        study,seeds = ('BS',range(9201,9203)) if chord else ('BN',range(9201,9205))
+        study,seeds = sampling or (('BS',range(9201,9203)) if chord else ('BN',range(9201,9205)))
         data['draws'].extend(draws(root,case,name,K,tags,study,seeds))
     return data
 

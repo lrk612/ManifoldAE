@@ -62,7 +62,7 @@ def check_chart(r,ref):
             raise ValueError(f'Invalid {side} pair counts.')
 
 
-def check_test(r,ref,size,charts):
+def check_test(r,ref,size,charts,*,guarded=True):
     check_score(r)
     n,edges,_ = size
     compare(r,ref,'n edges fixed switches retained')
@@ -80,7 +80,7 @@ def check_test(r,ref,size,charts):
                    for q in charts)
     if accepted!=int(r['accepted']):
         raise ValueError('Training admission and domain audit disagree.')
-    if r['tag'] not in STUDIES['AO'] and accepted<len(charts):
+    if guarded and r['tag'] not in STUDIES['AO'] and accepted<len(charts):
         raise ValueError('Guarded update failed training admission.')
 
 

@@ -95,7 +95,7 @@ def evaluate(net,x,edges,scale=1.):
 
 
 @torch.no_grad()
-def run(name,cfg,*,update=None):
+def run(name,cfg,*,update=None,builder=None):
     folder = OUT/cfg.tag/name
     folder.mkdir(parents=True,exist_ok=False)
     ds = load_data(name,cfg.device,root=cfg.source/'data/timeseries')
@@ -116,6 +116,9 @@ def run(name,cfg,*,update=None):
     checked = copy.deepcopy(full)
     table(folder/'guard.csv',guard(checked,train))
     models = dict(base=net,step=full,relative=checked)
+    if builder is not None:
+        models,log = builder(checked,train)
+        table(folder/'fit.csv',log)
     x = subset(ds.test,20261213)
     edges = heldout_edges(x,40)
     count = len(ds.test)

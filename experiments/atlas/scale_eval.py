@@ -86,11 +86,14 @@ def run(cfg,prepare=None):
         table(dest/'boundary.csv',ties)
 
 
-def options(chord=False):
+def options(chord=False,spatial=False):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('fit')
     if chord:
         parser.add_argument('--precise',action='store_true')
+    if spatial:
+        parser.add_argument('--weights')
+        parser.add_argument('--iterations',type=int,default=160)
     parser.add_argument('--fresh',action='store_true')
     parser.add_argument('--explain',action='store_true')
     return arguments(parser=parser)

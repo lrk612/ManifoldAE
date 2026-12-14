@@ -30,7 +30,7 @@ def extra_ks(cfg):
     return held.to(cfg.device)
 
 
-def training(cfg,x):
+def training(cfg,x,*,tracks_only=False):
     """Return the original archive, then fit on the first and second halves in turn."""
     if cfg.name=='ks':
         data,normalize = _ks(cfg)
@@ -55,6 +55,8 @@ def training(cfg,x):
     if not all(torch.isfinite(v).all() for v in [x,*full]):
         raise ValueError('Nonfinite training observation.')
     archive = tracks.archive(x,full)
+    if tracks_only:
+        return full
     # Compare whole observations, never a single coordinate or a rounded distance.
     blocks = [x.cpu()]+[torch.cat([v.flatten(0,1) for v in side]) for side in (left,right)]
     _,ids = torch.unique(torch.cat(blocks),dim=0,return_inverse=True)

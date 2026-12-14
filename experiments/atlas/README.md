@@ -2235,6 +2235,159 @@ Circle、Sphere、Torus、Möbius、Klein 各测三个种子，每次用 4,096 �
 
 [割线方向](results/chord_step.csv) · [解码拟合](results/chord_fit.csv) · [精度检查](results/chord_precision.csv) · [留出结果](results/chord_scores.csv) · [逐图检查](results/chord_charts.csv) · [切换](results/chord_boundary.csv) · [采样](results/chord_draws.csv) · [解析网格](results/chord_mesh.csv) · [网格拟合](results/chord_mesh_fit.csv)
 
+### 同一专家内按坐标调整解码残差
+
+固定 base 的编码器、门控和坐标维数。令 $y_i=\psi_k(z_i)$，$d_i$ 为 noise_cov 在同一坐标的解码修正。模型输出 $y_i+a(z_i)d_i$。constant 在专家内使用一个常数，local 与 protected 复用局部回归的中心和尺度，在白化坐标上计算高斯权重。将权重归一化为和为 1 的 $B(z)$，取 $a(z)=B(z)\beta$，其中 $0\le\beta_j\le1$。推理只读专家坐标。求导包含步长随坐标变化的项。
+
+**训练约束。** 使用完整训练轨迹的去重点和可见 Hermite 交接的两侧。普通点权重 1，交接点权重 4。以训练观测均方根半径 $R$ 归一化，$r_i=y_i-x_i$，$e_i=r_i+a(z_i)d_i$。最小化 $\sum_i w_i\|e_i\|^2$，分别保留原先通过的点和点对。
+
+$$
+\|r_i\|\le0.05R \Rightarrow \|e_i\|\le0.05R,\qquad
+\|\Delta r\|<\|\Delta x\| \Rightarrow \|\Delta e\|<\|\Delta x\|.
+$$
+
+对任一点对，修正后的残差差值范数是两个强度的凸函数。若单位正方形四个顶点均通过，可跳过该约束。其余点对保留二次不等式。每轮加入最多 32 个违反程度最高的约束，最多 12 轮，每轮用 SLSQP 求解。最后沿零点到候选解的线段检查全部保留约束，必要时缩短步长。可行常数解用作训练损失对照。只要求最终候选可行，没有全局最优保证。
+
+**重叠保护。** 对每个有向组合 $k\to j$，定义目标余量 $m_j(x)=0.5+\ell_j(x)-\max_l\ell_l(x)$。若训练点与原重建均在目标域内，protected 要求新重建保留二者较小余量的至少一半。用四段初筛和二分估计每点步长上限，再直接检查最终门控。若仍丢失余量则该专家回退到零修正。这个检查只约束采到的训练点。
+
+独立调用实际解码器，重算 144,429 个专家与训练点组合、593,866,660 个域内非重复点对。计数跨四套权重求和，同一观测可参与多个专家。screen 沿用前节两折校准。割线超限只表示所检查的充分条件未通过。
+
+| 解码修正 | 点误差超限 | 新增 | 割线超限 | 新增 |
+| --- | ---: | ---: | ---: | ---: |
+| base | 752 | 0 | 52,405 | 0 |
+| noise_cov | 554 | 5 | 58,096 | 13,978 |
+| screen | 738 | 1 | 52,366 | 55 |
+| constant | 746 | 0 | 52,363 | 0 |
+| local | 739 | 0 | 52,246 | 0 |
+| protected | 739 | 0 | 52,269 | 0 |
+
+三种新规则在 14 个权重与留出集组合上都降低了 Soft 和 Hard 重建误差。相对 base，local 和 protected 均有 8 组测试割线超限增加，11 组最大换图一阶误差上升。普通点参与的有向重叠检查和相邻轨迹点的切换检查分开计算。
+
+| 规则 | 留出轨迹越域 / 12,028 | 新增越域 | 修复越域 | 解析网格越域 / 5,282 | 网格平均 Soft 重建 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| base | 1,698 | 0 | 0 | 7 | 0.000979 |
+| noise_cov | 1,789 | 204 | 113 | 92 | 0.000953 |
+| screen | 1,670 | 14 | 42 | — | — |
+| constant | 1,669 | 14 | 43 | 54 | 0.000623 |
+| local | 1,648 | 16 | 66 | 35 | 0.000512 |
+| protected | 1,643 | 9 | 64 | 35 | 0.000516 |
+
+KS 仍用主轨迹、扰动和补充窗口。Lorenz 的有向重叠只统计新增的 20270218、20270225 两个初值种子，常规重建和切换另含 20261218、20261225 两组对照。解析网格每个系统三个种子，15 组等权平均。网格拟合只使用训练观测，未提供轨迹、参数化或切平面。原生模型输出与解码残差均在单个专家内计算，Soft 路径保持逐专家解码再加权。
+
+[训练强度](results/spatial_strength.csv) · [直接回放](results/spatial_audit.csv) · [重建和切换](results/spatial_scores.csv) · [点对](results/spatial_charts.csv) · [交接](results/spatial_boundary.csv) · [有向重叠](results/spatial_overlap.csv) · [四个配对噪声种子](results/spatial_draws.csv) · [网格](results/spatial_mesh.csv) · [网格强度](results/spatial_mesh_strength.csv)
+
+#### 整个步长区间能否到达目标域
+
+对每个原本越域的有向组合，固定观测、源专家、目标专家和修正方向，只改变 $a\in[0,1]$。若某个区间上始终有 $\max_l\ell_l(y+ad)-\ell_j(y+ad)-0.5>0$，在这个区间内调步长就无法回到目标域。
+
+先检查 17 个等距步长，再对均未进入目标域的组合传播一维仿射包络。每层保存中心、与同一个区间变量关联的线性项及余项半径。线性层精确传播中心和线性项，用权重绝对值传播余项。ReLU 和光滑 Softplus 的切线余项非负，最大值取两端较大者。另计入 Softplus 线性截断误差。下界不足以排除时继续二分，最多 15 层。
+
+| 权重 | 有向组合 | 原越域 | 至少一个采样步长可达 | 全区间数值排除 | 未决 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| KS 1 | 816 | 209 | 12 | 197 | 0 |
+| KS 2 | 816 | 208 | 13 | 195 | 0 |
+| Lorenz K8 | 4,386 | 741 | 40 | 701 | 0 |
+| Lorenz K23 | 6,010 | 540 | 48 | 492 | 0 |
+
+原有 1,698 次越域中，1,585 次沿当前修正方向无法通过单独选择步长消除。共 1,600 个叶区间，最大细分深度 5，最小排除下界为 $1.42\times10^{-5}$。这里使用 float64，没有定向舍入。结论只覆盖这些离散观测的指定线段，不能外推到整个流形或其他解码方向。
+
+[逐专家排除计数](results/spatial_segments.csv) · [逐点区间下界](results/spatial_missed.csv)
+
+#### 求解器迭代次数
+
+将每轮 SLSQP 迭代上限从 160 提高到 1,600，其他设置固定。轨迹上 local 和 protected 报告收敛的专家数由 34/39、37/39 变为 39/39、39/39。网格上从 24/114、40/114 变为 114/114、114/114。加长求解后，两组网格越域都仍有 35 次，平均 Soft NRMSE 分别为 0.000512、0.000516。训练可行性与求解器收敛分别记录。轨迹加长求解只复核训练，不替换留出结果。
+
+[轨迹求解](results/spatial_long_strength.csv) · [网格求解](results/spatial_long_mesh_strength.csv) · [网格评测](results/spatial_long_mesh.csv)
+
+### 在专家内部做一次坐标回代
+
+如果本图编码为 $\phi_k$、解码为 $\psi_k$，解码后再编码可能得不到原坐标。令 $g=\phi_k\circ\psi_k$。给定原始专家坐标 $z$，在相同维度内迭代，最终解码 $\psi_k(u_m)$。
+
+$$
+u_0=z,\qquad u_{i+1}=z+S_r\big(u_i-g(u_i)\big).
+$$
+
+$r$ 取该专家训练点最大坐标返回误差的两倍，下限 $10^{-6}$。长度不超过 $r$ 时，$S_r$ 保持输入不变。更长的向量保留方向，长度改为 $r[1+\tanh(\|v\|/r-1)]$。重新编码沿用干净端 $t=0.99$，不重新路由，不读取原始观测。步数固定为 0、1、2。每增加一步需要额外调用一次本图解码和编码。
+
+五个解析流形各用三个种子。表中重建和切向误差按 15 组等权平均，导数误差取最大值。越域按不同专家的有向组合计数。
+
+| 起点 | 回代次数 | Soft NRMSE | Hard NRMSE | 切向 RMS | 越域 / 5,282 | 两图往返导数误差 | 三图复合导数误差 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| base | 0 | 0.000979 | 0.001001 | 0.01146 | 7 | 0.3881 | 0.01922 |
+| base | 1 | 0.000974 | 0.000996 | 0.01127 | 5 | 0.2886 | 0.01183 |
+| base | 2 | 0.000974 | 0.000996 | 0.01126 | 5 | 0.2882 | 0.01183 |
+| local | 0 | 0.000512 | 0.000536 | 0.00995 | 35 | 0.3741 | 0.04615 |
+| local | 1 | 0.000442 | 0.000455 | 0.00799 | 6 | 0.3523 | 0.04299 |
+| local | 2 | 0.000442 | 0.000455 | 0.00798 | 6 | 0.3535 | 0.04366 |
+
+一次回代后，local 的 6 次越域来自 Torus 1 次、Möbius 1 次和 Klein 4 次。base 一次回代后的 5 次均来自 Klein。所有组合的训练、测试及交叉割线检查均无超限。local 的训练点最大 $\|Dg-I\|_2$ 从 0.490 降到 0.047，再降到 0.0058。这个量只检查同一张图内的返回。改善它并不保证不同图间的导数一致，也不能从有限个点推断全域收缩。
+
+[逐专家返回检查](results/return_frame_fit.csv) · [独立网格](results/return_frame.csv)
+
+### 在场数据和时间序列上迁移局部步长
+
+从 relative 开始，每个专家用至多 64 个中心的局部仿射基拟合观测残差，记为 ridge。这里不加轨迹噪声协方差惩罚。constant、local、protected 调节同一个候选残差。148 个专家中 44 个有可用的拟合基，其余保持原解码。表中 Soft NRMSE 用全部评测点计算。PDE 按各自测试帧数统计，每个时间序列使用 8,192 个观测。W1 按原采样协议另算。
+
+| 系统 | relative | ridge | constant | local | protected |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| FHN 周期行波 | 0.005705 | 0.000417 | 0.000417 | 0.000417 | 0.000417 |
+| LO | 0.162291 | 0.164714 | 0.162292 | 0.162293 | 0.162293 |
+| Cylinder | 0.019281 | 0.001829 | 0.002035 | 0.001829 | 0.001829 |
+| Ausgrid | 0.142993 | 0.151011 | 0.142756 | 0.143084 | 0.142685 |
+| London | 0.279423 | 0.311940 | 0.279987 | 0.286529 | 0.286529 |
+| Pedestrian | 0.208459 | 0.234633 | 0.206531 | 0.220174 | 0.220221 |
+| Traffic | 0.205154 | 0.223112 | 0.204193 | 0.206311 | 0.206311 |
+| Solar-Energy | 0.063305 | 0.065191 | 0.063117 | 0.063108 | 0.063118 |
+| Appliances | 1.116643 | 1.181244 | 1.116637 | 1.116620 | 1.116620 |
+| ETTh1 | 0.096807 | 0.097517 | 0.096663 | 0.096657 | 0.096687 |
+| ETTm1 | 0.088141 | 0.090384 | 0.088081 | 0.087824 | 0.087824 |
+| Weather | 0.166170 | 0.183046 | 0.166148 | 0.166415 | 0.166372 |
+| CAMELSH | 0.320992 | 0.340123 | 0.340123 | 0.340123 | 0.323370 |
+| SDWPF | 0.276290 | 0.401517 | 0.325048 | 0.328121 | 0.314620 |
+
+FHN 周期行波和 Cylinder 的主要改善已经出现在 ridge。LO 仍在 0.162 附近。11 组时间序列中 protected 有 5 组的重建误差小幅降低，6 组升高。包括场数据在内，protected 的 Soft W1 只在 5/14 组降低。未观察到一致的跨数据集改善。
+
+LO 的专家 1 在 46,537 条边中，下一档步长的超限数与对照相差 1 条，所选步长相同。保持训练图和候选掩码，三次检查得到 7、8、8 条。直接计算所选解码器的割线时，单精度和双精度分别得到 8、3 条。双精度下有 212 条比值距 1 小于 $10^{-4}$。保留各次原始计数，未用双精度替换原始评分。
+
+[迁移评测](results/spatial_transfer.csv) · [步长拟合](results/spatial_transfer_fit.csv) · [起点对照](results/spatial_guard.csv) · [LO 精度复核](results/spatial_lo_precision.csv)
+
+### 沿门控余量梯度修正解码
+
+步长区间检查表明，原残差方向在多数越域点上无法返回目标域。这里允许每张图在观测空间重新选择修正方向，保持编码器、门控和图内维度固定。使用完整训练轨迹去重后的真实观测，不加插值点。若训练观测 $x$ 同时落在多张图中，源图 $k$ 的重建 $y$ 应为每张覆盖图 $j$ 保留至少一半的原余量，拟合时包含 $j=k$。
+
+$$
+n_j=\frac{\nabla m_j(y)}{\|\nabla m_j(y)\|},\qquad
+b_j=\min\left(\frac{[m_j(x)/2-m_j(y)]_+}{\|\nabla m_j(y)\|},\|x-y\|\right).
+$$
+
+仅使用余量不足的项，跳过梯度或重建残差接近零的项。以全部支持点的局部仿射基矩阵 $A$ 定义度量 $G=A^\top A+\lambda I$。将需修正的行堆叠为 $A_I$，一个观测可重复出现。令 $N$ 的每一行为目标单位方向。拟合向量场 $\Delta y=A(z)W$，其中
+
+$$
+H=(A_I G^{-1} A_I^\top)\odot(NN^\top),\qquad
+W=G^{-1} A_I^\top\,\mathrm{diag}\big((H+\eta I)^{-1}b\big)\,N.
+$$
+
+$\lambda$ 和 $\eta$ 分别取对应矩阵对角均值的 1%，对角均值下限为 $10^{-8}$ 和 $10^{-12}$。normal 使用门控余量的单位梯度。residual 用指向观测的单位向量代替梯度，保持首轮拟合位置和目标投影长度不变。twice 在 normal 修正后重新计算余量和方向，再拟合一次增量。推理时每张图只读自己的坐标。
+
+**有向越域。** 对原观测处所有不同的有向图对 $k\to j$，若源图重建落在目标图外，即 $m_j(\psi_k(\phi_k(x)))\le 0$，记一次越域。被 $c$ 张图覆盖的观测贡献 $c(c-1)$ 次检查。这个计数与一条轨迹中实际发生的专家切换次数分开统计。
+
+| 修正 | 训练越域 / 12,796 | 留出越域 / 12,028 | 留出修复 | 留出新增 | 采样 Soft W1 | 采样 Hard W1 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| base | 2,525 | 1,698 | 0 | 0 | 0.15698 | 0.15886 |
+| residual | 1,713 | 894 | 892 | 88 | 0.16709 | 0.16930 |
+| normal | 418 | 247 | 1,503 | 52 | 0.18355 | 0.18252 |
+| twice | 115 | 133 | 1,596 | 31 | 0.18550 | 0.18548 |
+
+生成距离按四套权重与四个配对种子 9301 至 9304 等权平均。下图的 Soft NRMSE 在每套权重内按留出划分等权平均，最后一列取全部有向图对上的往返雅可比偏离恒等矩阵的最大谱范数，包含越域点。
+
+![KS、Lorenz 和五个解析流形的留出越域、重建和往返导数误差](results/gate_direction.png)
+
+**越域少仍可能换图不稳。** 四套权重上 twice 的重建和最大往返导数误差都变差。在原训练样本上逐图独立检查，base 的 39 张图全部通过，twice 按图中顺序只有 1/4、0/4、4/8、20/23 通过。表中保留全部候选，未按准入结果过滤测试点。五个解析流形的训练重叠有 6,426 个有向组合，114 张图中只有 27 张触发首轮更新，共 34 条约束。normal 和 twice 把训练越域从 9 次降为 0 次，独立网格越域均为 7 次，与 base 持平。
+
+切换端点的两种计算在 56 组中有 2 组原生精度偏差超过 $2\times10^{-7}$，均为第二套 KS 权重，最大偏差 $3.11\times10^{-7}$。保持拟合权重不变，用双精度复核切换数、两侧最大误差和最大接缝，最大偏差降到 $2.64\times10^{-16}$ 以内。评测表保留原生精度。所有七张主评分表共 510 行，Soft 推理与显式逐专家解码加权和在干净端和带噪端的最大绝对偏差分别为 $9.54\times10^{-7}$、$3.69\times10^{-6}$ 以内，包含重复的配对基线。
+
+[训练约束](results/gate_direction_fit.csv) · [轨迹](results/gate_direction_scores.csv) · [逐图准入](results/gate_direction_charts.csv) · [有向重叠](results/gate_direction_overlap.csv) · [交接](results/gate_direction_boundary.csv) · [精度](results/gate_direction_precision.csv) · [生成](results/gate_direction_draws.csv) · [网格训练](results/gate_direction_mesh_fit.csv) · [网格测试](results/gate_direction_mesh.csv)
+
 ## 运行设置
 
 每项实验用独立的标签保存到本目录的 out 下。PyTorch 模型文件、数据和逐批日志均留在运行目录。
@@ -3059,6 +3212,66 @@ python scale_shift_report.py
 python plot_shift.py
 python chord_frame_report.py
 python chord_mesh_report.py
+```
+
+### 局部步长、低维回代和门控方向对照
+
+接上节的 BK 与起始权重。在本目录执行。训练档案、校准参数、采样和留出数据分开保存。模型拟合不读取评测表。配对核验会读 results 中的原始对照。
+
+```bash
+set -e
+source=../..
+for id in ks ksd l8 l23; do
+  case "$id" in
+    ks)  name=ks; start=combinedG/ks/clean ;;
+    ksd) name=ks; start=encodeI/ks/derivative ;;
+    l8)  name=lorenz; start=combinedG/3/clean ;;
+    l23) name=lorenz; start=combinedG/1/clean ;;
+  esac
+  evaluate() {
+    local script=$1 study=$2
+    shift 2
+    python "$script.py" "studyBK/$id" "$name" "study$study/$id" "$start" --source "$source" "$@"
+  }
+  evaluate spatial_fit BW
+  evaluate spatial_fit CN --iterations 1600
+  evaluate gate_direction CG
+  for model in spatial_fit gate_direction; do
+    case "$model" in
+      spatial_fit) fit=BW; old=BX; fresh=BY; draw=BZ ;;
+      gate_direction) fit=CG; old=CH; fresh=CI; draw=CL ;;
+    esac
+    evaluate "$model" "$old" --weights "study$fit/$id" --seeds 20261218 20261225
+    evaluate "$model" "$fresh" --weights "study$fit/$id" --fresh --seeds 20270218 20270225
+    evaluate "$model" "$draw" --weights "study$fit/$id" --sample --seeds 9301 9302 9303 9304
+  done
+  evaluate spatial_audit CB --weights "studyBW/$id"
+  evaluate spatial_audit CC --weights "studyBW/$id" --fresh --seeds 20270218 20270225
+  evaluate spatial_segment CF --seeds 20270218 20270225
+  evaluate gate_direction_probe CK --weights "studyCG/$id" --seeds 20270218 20270225
+  evaluate gate_direction_double CO --weights "studyCG/$id"
+done
+for seed in 1 4 5; do
+  args=(circle sphere torus klein mobius --seed "$seed")
+  python spatial_mesh.py studyCA "${args[@]}"
+  python return_frame.py studyCE "${args[@]}"
+  python gate_direction_mesh.py studyCJ "${args[@]}"
+  python spatial_iterations.py studyCM "${args[@]}"
+done
+for name in lo fhn_stable cylinder ausgrid london pedestrian traffic solar appliances etth1 ettm1 weather camel sdwpf; do
+  python spatial_transfer.py studyCD "$name" --source "$source"
+done
+python spatial_lo_check.py studyCO --source "$source"
+python spatial_report.py
+python spatial_mesh_report.py
+python spatial_training_report.py
+python spatial_segment_report.py
+python spatial_transfer_report.py
+python spatial_iterations_report.py
+python return_frame_report.py
+python gate_direction_mesh_report.py
+python gate_direction_report.py
+python plot_gate_direction.py
 ```
 
 ### 特征混合辅助项对照
