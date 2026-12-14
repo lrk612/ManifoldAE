@@ -3254,6 +3254,118 @@ KS 采用验证扰动轨迹的 Hermite 插值，Lorenz 采用 `20270725`、`2027
 
 [逐图拟合](results/trust_fit.csv) · [点与割线回放](results/trust_summary.csv) · [重新求根](results/trust_roots.csv) · [端点检验](results/trust_corners.csv) · [时间细分](results/trust_density.csv) · [局部坐标示例](results/trust_trace.csv) · [线段盲筛](results/trust_chords.csv) · [重建与交接](results/trust_scores.csv) · [重叠区](results/trust_overlap.csv) · [配对采样](results/trust_samples.csv)
 
+### 用观测轨迹找碰撞，再训练局部导数
+
+**只保留隔帧观测，仍能识别大部分发生碰撞的时间边对。** 这个结果回答了能否定位碰撞。把速度和切平面约束用于训练后，局部导数、全局单射性与重建误差的变化方向仍有分歧。
+
+#### 隐藏奇数帧检验定位能力
+
+固定上节的 `project` 权重。每条轨迹从 0 编号，只保留偶数帧，两个相邻保留帧构成一条粗时间边。对每条边取同轨迹内最近的六个连续观测，在观测空间作五次插值，边界上把取点窗口向内平移。每条边分成 16 段，重新编码各节点，查找同一专家内不共享端点的两条边的编码折线交点。用交点所在时刻重新检查图域与观测距离。最后从这些候选出发，直接对观测插值和编码器求导，做六步 Newton 迭代，保留横截根。直线对照直接连接两个保留帧的编码，用相同的图域复核规则。
+
+参考搜索用所有帧。KS 取完整验证扰动轨迹的 Hermite 插值，Lorenz 用 `20270725`、`20270801` 两组独立初值，在积分器连续输出上复核候选。参考根按端点所在区间映射回粗边，去掉映射后落在同一条边、共享端点的边或尾部残缺区间的根。每个专家内按无序边对去重。表中每列写成“匹配的边对 / 该方法给出的候选边对”。召回率的分母为参考边对数。
+
+| 系统 | 参考边对 | 直线 | 五次插值 | 五次插值加求根 | 求根后匹配率 | 求根后召回率 |
+|---|---:|---:|---:|---:|---:|---:|
+| KS A | 267 | 218 / 1,455 | 229 / 238 | 225 / 232 | 97.0% | 84.3% |
+| KS B | 257 | 218 / 1,471 | 218 / 229 | 213 / 222 | 95.9% | 82.9% |
+| Lorenz K8 | 308 | 270 / 17,575 | 307 / 375 | 307 / 332 | 92.5% | 99.7% |
+| Lorenz K23 | 286 | 242 / 30,280 | 286 / 441 | 286 / 310 | 92.3% | 100.0% |
+
+![隐藏每条轨迹的奇数帧后，同图交点候选匹配率和召回率](results/jet_detection.png)
+
+同一边对可有多个根。若额外要求两个时刻的偏差都不超过粗步长的 0.1，并作一对一最大匹配，四组依次能定位 208/302、193/287、308/309、286/286 个参考根。KS 的边对召回率高于根定位率。即使使用全部观测，换成五次插值再求根时，KS A/B 只匹配了 220/284、209/267 对 Hermite 参考边对。两种插值在帧间可能给出不同轨迹，KS 没有独立的连续真值。Lorenz 的对应值为 310/310、286/287。数值求根仍可能漏检。
+
+#### 将局部导数用于训练
+
+从同一 `base` 出发，保持门控和解码器冻结。沿用图内修正基底 $A$ 和重叠区平坦乘子，专家低维坐标增量为 $A C$，以该图训练坐标白化后的单位计算。用同一条训练轨迹的六个相邻帧估计中点 $x$ 和速度 $v$。两端和中点都在图内才使用该边。设 $Y=\psi_k\circ\phi_k$，$B$ 为逆映射对原白化坐标的导数。沿观测方向 $v$ 的导数以点表示。训练时用以下一阶近似，评测时直接计算实际网络导数。
+
+$$
+D Y_C(x)v - v \approx D Y(x)v - v + \dot B (A C)^T + B (\dot A C)^T .
+$$
+
+各项均为相应训练记录的均方误差，观测输出与原实验用同一尺度。所有变体都有原始帧位移、时间导数变化及系数正则项，系数分别为 0.1、0.5 和 $10^{-5}$。各变体分别求解对应的正规方程。所有模型仅在训练时需要估计方向，推理仍使用当前扩散状态与时刻。
+
+| 方法 | 加入的目标 |
+|---|---|
+| `field` | 在原白化中点坐标中找八条最近且不共享端点的边，减小修正后坐标速度的差异 |
+| `tangent` | 减小沿 $v$ 的重建导数残差 |
+| `coupled` | 同时使用前两项 |
+| `anchor` | 在 coupled 上加原始帧重建残差 |
+| `cross` | 取 16 个不共享端点的近邻中点，将观测位移投影到 $v$ 的正交补。取第一主方向，调至与 $v$ 等长，约束这个横向的重建导数 |
+| `plane` | 同时约束运动方向和横向的重建导数 |
+| `plane_anchor` | 在 plane 上加入坐标速度一致性和原始帧重建 |
+
+`line_` 前缀表示只用直线中点和端点差估计速度的训练对照。插值器定位碰撞的实验与训练分开，以上目标都没有读取交点，也没有使用系统方程。
+
+
+#### 真实采样帧上的局部检验与连续交点
+
+KS 仍取验证扰动轨迹。Lorenz 用两组新初值 `20270808` 和 `20270815`，计数取两组合计，误差取两组均值。模型的改变可能移动交点，因此各模型都独立重新求根。表里记录的是在各自图域内找到的横截根数，同一对时间边可有多个根。
+
+| 训练目标 | KS A | KS B | Lorenz K8 | Lorenz K23 |
+|---|---:|---:|---:|---:|
+| base | 297 | 283 | 327 | 389 |
+| inner，整步增量 | 303 | 283 | 290 | 345 |
+| line_field | 298 | 285 | 288 | 349 |
+| field | 299 | 283 | 289 | 349 |
+| tangent | 295 | 286 | 330 | 389 |
+| coupled | 300 | 291 | 318 | 370 |
+| anchor | 297 | 290 | 325 | 379 |
+| cross | 298 | 276 | 328 | 385 |
+| plane | 296 | 274 | 330 | 386 |
+| plane_anchor | 298 | 296 | 325 | 380 |
+
+五次插值能显著提高交点候选的匹配率，但用于训练 `field` 时，四组交点计数相对直线插值只差 0 到 2 个。Lorenz 上的主要改善已能用整步增量获得。沿轨迹约束重建导数也没有持续减少全局碰撞。
+
+在留出轨迹的奇数帧，用两侧观测估计运动方向，再从同图邻域估计横向，组成正交基 $Q$。每一张图都在相同位置、相同方向计算 $e=\lVert (DY-I)Q\rVert_2$，这里取矩阵最大奇异值。若 $e<1$，解码与编码的复合导数在估计平面上不会压扁任何方向，因而编码器在这个平面上也满秩。这个结论只在已检查的点和方向上成立。表中 $e$ 取各组图内点的均方根，割线使用全部留出帧，重建使用 Soft。
+
+| 系统 | $e$ 基线 → plane | 超限割线 基线 → plane | 重建 基线 → plane | 重建 field |
+|---|---:|---:|---:|---:|
+| KS A | 0.58739 → 0.57506 | 713 → 362 | 0.011775 → 0.014259 | 0.011793 |
+| KS B | 0.58384 → 0.57330 | 173 → 136 | 0.011687 → 0.014203 | 0.011710 |
+| Lorenz K8 | 0.15249 → 0.15223 | 0 → 27 | 0.007383 → 0.007395 | 0.007504 |
+| Lorenz K23 | 0.15028 → 0.14986 | 2 → 55 | 0.007495 → 0.007505 | 0.007833 |
+
+KS A 的割线净减少 351 对，逐对回放可见 372 对恢复，同时 21 对新增超限。Lorenz K8 上 `field` 将交点数从 327 降到 289，但新增 42 对超限。两种检查反映的风险不同。
+
+#### 不用时间顺序能否迁移到其他流形？
+
+同一套代码只接收观测点、原模型及给定维度 $d$。在每张图的每个训练点，取同图内 16 个最近观测相对该点的位移，做以该点为中心的局部 PCA。前 $d$ 个方向等长，长度平方总和等于近邻位移平方长度的均值。秩不足的邻域不给导数项。三种变体都沿这些方向正则化坐标增量的导数。用相同的局部基函数分别拟合三组系数，`cloud_value` 加重建目标，`cloud_plane` 加方向导数目标，`cloud_joint` 同时加两者。
+
+| 系统 | Soft 重建 基线 → cloud_joint | 图内交点 基线 → cloud_joint |
+|---|---:|---:|
+| KS A | 0.011775 → 0.011223 | 297 → 293 |
+| KS B | 0.011687 → 0.011277 | 283 → 292 |
+| Lorenz K8 | 0.007383 → 0.007383 | 327 → 328 |
+| Lorenz K23 | 0.007495 → 0.007494 | 389 → 386 |
+
+再取 Circle、Sphere、Torus、Möbius、Klein，分别用种子 1、4、5 的已训练模型和每组 4,096 个独立网格点。Circle 保持一维坐标，四个曲面保持二维。只有评测使用解析切平面。此处切向误差按真实正交基上的 Frobenius 范数计算，各系统和种子等权，与上表的估计平面算子范数分开报告。
+
+| 15 组均值 | Soft 重建 | Hard 重建 | 切向误差 | 法向响应 | 换图越域次数 |
+|---|---:|---:|---:|---:|---:|
+| base | 0.000979 | 0.001001 | 0.011463 | 0.027521 | 7 |
+| cloud_value | 0.000975 | 0.000997 | 0.011369 | 0.027525 | 7 |
+| cloud_plane | 0.001324 | 0.001346 | 0.013566 | 0.027738 | 7 |
+| cloud_joint | 0.001004 | 0.001027 | 0.011614 | 0.027542 | 7 |
+
+`cloud_plane` 在 Torus 与 Klein 的切向误差分别从 0.01398 和 0.02038 上升到 0.01779 和 0.02761。四种模型各有 7 次换图越域，Sphere、Möbius 各 1 次，Klein 5 次。训练点、网格点及两者之间的割线均未发现超限。有限网格通过检验仍不能证明完整图册满足单射与光滑过渡条件。
+
+#### 生成与交接
+
+KS 与 Lorenz 的生成距离取种子 9501 至 9504 的四次配对平均。部分目标对同一系统的生成和重建影响方向不同。
+
+| 系统 | Soft 基线 / field / plane | Hard 基线 / field / plane |
+|---|---:|---:|
+| KS A | 0.143879 / 0.143949 / 0.143164 | 0.144157 / 0.144125 / 0.143412 |
+| KS B | 0.177311 / 0.177328 / 0.175862 | 0.178408 / 0.178370 / 0.176983 |
+| Lorenz K8 | 0.125565 / 0.125397 / 0.125590 | 0.127178 / 0.127047 / 0.127205 |
+| Lorenz K23 | 0.124497 / 0.123985 / 0.124477 | 0.122906 / 0.122411 / 0.122888 |
+
+合并 KS 的常规、扰动、验证扰动轨迹与 Lorenz 的两组新初值， 13,216 条有向切换记录和 13,624 条有向共享记录中，分别保留原有 1,100 与 2,550 次失败。保护重叠区使图内校正不会在交接位置改变源图输出，也保留了这些位置原有的缺陷。170 行轨迹评测和 60 行解析网格评测中，干净及带噪输入的 Soft 均与逐专家解码后加权相符，最大绝对差小于 $10^{-6}$。
+
+[碰撞筛查](results/jet_detector.csv) · [隐藏帧](results/jet_hidden.csv) · [拟合](results/jet_fit.csv) · [逐点回放](results/jet_audit.csv) · [图内求根](results/jet_roots.csv) · [留出导数](results/jet_plane.csv) · [交接与重建](results/jet_scores.csv) · [共享域](results/jet_overlap.csv) · [生成](results/jet_samples.csv) · [点云拟合](results/jet_cloud.csv) · [网格模型校正](results/jet_mesh_fit.csv) · [解析网格](results/jet_mesh.csv)
+
+
 ## 运行设置
 
 每项实验用独立的标签保存到本目录的 out 下。PyTorch 模型文件、数据和逐批日志均留在运行目录。
@@ -4324,6 +4436,73 @@ python landing_report.py
 python landing_series_report.py
 python plot_landing.py
 ```
+
+### 时间插值、运动方向与横向导数
+
+先运行下一节生成 `studyJC` 和 `studyIM`。五个解析流形沿用曲面评测的起点 `matched12/refine0`、`cross4` 与 `cross5`。在 `experiments/atlas` 下执行，`SOURCE` 指向提供原始数据与归一化统计的仓库根目录。探测器和新训练实验分别使用不同的 Lorenz 初值组。
+
+```bash
+set -e
+source=${SOURCE:-../..}
+for id in ks ksd l8 l23; do
+  case "$id" in
+    ks)  name=ks; start=combinedG/ks/clean ;;
+    ksd) name=ks; start=encodeI/ks/derivative ;;
+    l8)  name=lorenz; start=combinedG/3/clean ;;
+    l23) name=lorenz; start=combinedG/1/clean ;;
+  esac
+  runjet() {
+    local entry=$1 job=$2
+    shift 2
+    python "$entry.py" "studyBK/$id" "$name" "study$job/$id" "$start" --source "$source" "$@"
+  }
+  route=(--original "studyIM/$id")
+  held=(--seeds 20270808 20270815)
+  search=(--roots --parts 16 --buffer 0.5 "${held[@]}")
+  frame=(--weights "studyKB/$id" --tags field tangent coupled anchor)
+  linear=(--weights "studyKC/$id" --tags field tangent coupled anchor)
+  plane=(--weights "studyKN/$id" --tags cross plane plane_anchor)
+  cloud=(--weights "studyKX/$id" --tags cloud_value cloud_plane cloud_joint)
+
+  runjet jet_detect KM --weights "studyJC/$id" --tags project --parts 16 --buffer 0.5 \
+    --seeds 20270725 20270801
+  runjet jet_fit KB --train "${route[@]}" --degree 5
+  runjet jet_fit KC --train "${route[@]}" --degree 1
+  runjet trust_check KD "${frame[@]}" "${route[@]}" "${held[@]}"
+  runjet trust_check KE "${frame[@]}" "${route[@]}" "${search[@]}"
+  runjet trust_audit KF "${frame[@]}" "${route[@]}" "${held[@]}"
+  runjet edge_eval KG "${frame[@]}" --sample --seeds 9501 9502 9503 9504
+  runjet trust_check KH "${linear[@]}" "${held[@]}"
+  runjet trust_check KI "${linear[@]}" "${search[@]}"
+  runjet trust_audit KJ "${frame[@]}" "${route[@]}" --train
+  runjet trust_check KK "${frame[@]}" "${route[@]}" --roots --train --parts 4 --buffer 0.5
+  runjet edge_overlap KL "${frame[@]}" "${held[@]}"
+
+  runjet jet_fit KN --train "${route[@]}" --degree 5 --plane
+  runjet trust_check KO "${plane[@]}" "${held[@]}"
+  runjet trust_check KP "${plane[@]}" "${search[@]}"
+  runjet trust_audit KQ "${plane[@]}" "${held[@]}"
+  runjet edge_eval KR "${plane[@]}" --sample --seeds 9501 9502
+  runjet edge_eval KS "${plane[@]}" --sample --seeds 9503 9504
+  runjet edge_overlap KT "${plane[@]}" "${held[@]}"
+  runjet trust_audit KU "${plane[@]}" --train
+  runjet trust_check KV "${plane[@]}" --roots --train --parts 4 --buffer 0.5
+  runjet jet_rank KW "${frame[@]}" --plane "studyKN/$id" "${held[@]}"
+
+  runjet jet_cloud KX --train
+  runjet trust_check KZ "${cloud[@]}" "${held[@]}"
+  runjet trust_check LA "${cloud[@]}" "${search[@]}"
+  runjet edge_overlap LB "${cloud[@]}" "${held[@]}"
+  runjet edge_eval LC "${cloud[@]}" --sample --seeds 9501 9502
+  runjet edge_eval LD "${cloud[@]}" --sample --seeds 9503 9504
+done
+for seed in 1 4 5; do
+  python jet_cloud.py mesh studyKY circle sphere torus klein mobius --seed "$seed"
+done
+python jet_report.py
+python plot_jet.py
+```
+
 
 ### 逐图限制重建误差与割线回放
 
