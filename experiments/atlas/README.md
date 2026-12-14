@@ -3539,6 +3539,141 @@ Circle、Sphere、Torus、Möbius、Klein 各取三个投影种子 1、4、5。�
 
 [拟合](results/weld_fit.csv) · [切换与导数](results/weld_contact.csv) · [图内点对](results/weld_pairs.csv) · [原始时间步交接](results/weld_landing.csv) · [重建](results/weld_scores.csv) · [生成](results/weld_samples.csv) · [点云拟合](results/weld_mesh_fit.csv) · [网格评测](results/weld_mesh.csv)
 
+### 修复局部割线与检查固定专家的覆盖能力
+
+本节把两个问题分开。第一组固定上一节的门控和低维坐标，在解码校正时保护图内点对。第二组固定坐标与解码器，检查在已找到的交点上是否存在满足精度要求的专家分配。除无序点云对照外，KS 和 Lorenz 的专家坐标始终为二维。
+
+#### 图内超限集中在哪里
+
+用上一节的 `secant` 重放训练点对。每张图内取涉及新增超限最多的前 1% 帧，数量向上取整，同度数按原始帧序。若一对的任一端命中就计一次。这个排序使用了超限结果，仅描述集中程度。另检查两个端点是否各自属于同一已知编码交点的两条不同时间边。后者用五次插值的训练缓存，只保留当前门控下两端仍在原图域的交点，每张图内去重点对，未补搜改派后新进域的交点。
+
+| 模型 | 新增超限 | 前 1% 帧涉及的新增超限 | 跨同一交点两边的新增超限 / 原合格点对 | 局部校正后新增 | 加入最终保护后新增 |
+|---|---:|---:|---:|---:|---:|
+| KS A | 39,309 | 21,757 | 836 / 7,220 | 164 | 0 |
+| KS B | 32,713 | 22,067 | 797 / 7,149 | 133 | 0 |
+| Lorenz K8 | 169 | 162 | 6 / 210 | 0 | 0 |
+| Lorenz K23 | 124 | 107 | 12 / 268 | 0 | 0 |
+
+跨同一已知交点的点对容易出问题，但在四组中都只占全部新增超限的一小部分。局部校正用全部新超限训练点对，未把交点或前 1% 标签作为输入。
+
+#### 允许解码校正改变方向
+
+从 `secant` 的核系数出发，更新每张图的系数矩阵。一个点的原误差向量记作 $r$，相应的核基向量为 $a$。点对用两端的误差差和基向量差。原本通过的约束 $\|r\|\leq b$ 若在校正后接近边界，将 $r+aW$ 投影到半径 $0.8b+0.2\|r\|$ 的球上，取投影差作为向量更新目标。点对的 $b$ 取观测距离，单点的 $b$ 对应归一化误差 0.05。若交接处解码落点离开原有图域，则追加将该处校正量缩至四分之一的目标。
+
+每轮用带阻尼的最小二乘拟合这些向量，阻尼 0.05。用训练点与交接点的基函数二阶矩加对角正则白化系数空间，再按白化后的行范数归一化。最多 16 轮，第 5、11 轮重新扫描新增超限点对，提前收敛时也复查。比较四种更新。
+
+- `local` 直接用上述二阶矩，`jet` 还计入上一节归一化切向量上的基函数方向导数二阶矩，减少交接导数受到的扰动。
+- `limited` 和 `protected` 分别给 `local` 和 `jet` 加上上一节的整图缩放及回溯。最后检查所有训练点对和原有交接落点。推理时仍只使用本图的低维坐标。
+
+下表对比固定门控基准和 `protected`。KS 取测试扰动，Lorenz 汇总四组留出初值，重建取组均值。失败按每个可见切换的两个方向统计，每步细分 8 段。
+
+| 模型 | Soft 重建 | Hard 重建 | 切换失败 | 割线超限 | 超限修复 / 新增 |
+|---|---:|---:|---:|---:|---:|
+| KS A | 0.011906 → 0.011830 | 0.012365 → 0.012296 | 12 → 10 | 3,464 → 3,450 | 28 / 14 |
+| KS B | 0.012172 → 0.012123 | 0.012306 → 0.012269 | 12 → 12 | 3,145 → 3,123 | 23 / 1 |
+| Lorenz K8 | 0.007275 → 0.006292 | 0.006928 → 0.005561 | 68 → 17 | 6 → 71 | 1 / 66 |
+| Lorenz K23 | 0.007632 → 0.006777 | 0.006601 → 0.005617 | 190 → 73 | 5 → 80 | 0 / 75 |
+
+首批 14 组留出记录还包括 KS 的常规测试和验证扰动。每组 Soft、Hard 重建误差都下降。KS A 验证扰动的割线超限从 713 增至 719。Lorenz K8、K23 切换速度差 P95 的四组均值由 0.1440、0.1609 降到 0.1084、0.1001，KS A 测试扰动却由 0.4986 升到 0.5933。各图低维编码未改变，原来的图内坐标碰撞仍然存在。
+
+生成使用四组配对采样噪声 9501 至 9504，报告平均距离。胜出次数为校正后距离严格减小的种子数。小幅变化不足以说明统计显著性。
+
+| 模型 | Soft 生成 | Hard 生成 | Soft / Hard 胜出次数 |
+|---|---:|---:|---:|
+| KS A | 0.143672 → 0.143475 | 0.144125 → 0.143937 | 3 / 2 |
+| KS B | 0.177244 → 0.176541 | 0.178803 → 0.177793 | 4 / 4 |
+| Lorenz K8 | 0.125516 → 0.125130 | 0.126953 → 0.126896 | 4 / 3 |
+| Lorenz K23 | 0.124530 → 0.123865 | 0.122891 → 0.122452 | 4 / 4 |
+
+#### 固定权重后的额外核验
+
+冻结 `protected` 与对照的权重后追加 Lorenz 初值 20270919 和 20270926，每个种子 10 条轨迹，每条 2,000 帧。K8、K23 各自沿用相同观测投影。两组切换失败继续下降，超限点对继续增加。
+
+| 模型 | Soft 重建 | Hard 重建 | 有向切换失败 / 接缝方向总数 | 速度差 P95 均值 | 图内超限 |
+|---|---:|---:|---:|---:|---:|
+| Lorenz K8 | 0.007314 → 0.006251 | 0.006985 → 0.005502 | 35 → 5 / 4,624 | 0.1476 → 0.1052 | 4 → 56 |
+| Lorenz K23 | 0.007553 → 0.006626 | 0.006531 → 0.005456 | 88 → 36 / 7,658 | 0.1623 → 0.1004 | 3 → 21 |
+
+另换生成种子 9621 至 9624，输入噪声在两种方法间逐种子配对。KS 轨迹仍来自固定数据文件。KS B 在这批种子上的平均生成距离升高。
+
+| 模型 | Soft 生成 | Hard 生成 | Soft / Hard 胜出次数 |
+|---|---:|---:|---:|
+| KS A | 0.127719 → 0.126541 | 0.126992 → 0.126075 | 4 / 4 |
+| KS B | 0.162789 → 0.163315 | 0.174746 → 0.175564 | 1 / 1 |
+| Lorenz K8 | 0.125204 → 0.124999 | 0.125785 → 0.125763 | 4 / 3 |
+| Lorenz K23 | 0.118372 → 0.117870 | 0.116643 → 0.116310 | 4 / 4 |
+
+无序点云沿用上一节五个解析流形、三个投影种子和两种门控。相对未校正的相同门控，`protected` 在 30 个网格上都降低了 Soft 重建和切向误差，域内、训练与跨集合割线超限为零。越域总量在原门控下从 7 增为 12，在法向校正门控下从 14 降为 12。150 条网格、78 条局部校正轨迹和 70 条门控轨迹记录均核对了干净和带噪输入，Soft 与逐专家解码后加权的最大绝对差小于 $10^{-6}$。
+
+[集中程度](results/patch_repair_risk.csv) · [局部校正](results/patch_repair_fit.csv) · [割线](results/patch_repair_pairs.csv) · [切换与导数](results/patch_repair_contact.csv) · [原始时间步交接](results/patch_repair_landing.csv) · [重建](results/patch_repair_scores.csv) · [生成](results/patch_repair_samples.csv) · [点云拟合](results/patch_repair_mesh_fit.csv) · [网格](results/patch_repair_mesh.csv)
+
+#### 固定专家后，能否靠门控把所有交点分开
+
+这项检查使用分数校正前的专家和门控，独立于上面的局部解码校正。沿用训练轨迹的三次 Hermite 插值、每步 4 段求交、门控余量 8 的加宽检索。每个候选交点给出两条时间边、各自的交点位置和发生碰撞的专家 $k$。不同时间边上的两点有相同的第 $k$ 个专家坐标，因而不能都交给它。只在检出交点涉及的原始时间边上求解，包含当前域外的候选交点。
+
+令 $a_{ui}$ 表示子段 $u$ 选专家 $i$，$y_e$ 表示整条原时间边 $e$ 得到覆盖，变量均取 0 或 1。子段的所有采样位置和落在段内的交点都要求重建误差不超过 0.05。不可用的 $a_{ui}$ 固定为 0。若交点落在子段 $u,v$ 上，约束 $a_{uk}+a_{vk}\leq 1$。优化目标为
+
+$$
+\max \sum_e y_e,\qquad \sum_i a_{ui}=y_e \quad (u\subset e).
+$$
+
+同一时间边上所有子段都能分配才计入覆盖。相邻子段包含同一个端点。先剔除没有任何可用专家的整边，将还有无冲突专家可选的子段从冲突图中依次移出，剩余约束通过混合整数线性规划求解。四组、两种候选条件、四种分段方式的 32 个问题都取得最优性证明。
+
+每条原边统一取 17 个等间距点及全部已检出的交点。限制分数时，可选专家与最高分的差需小于 7.48，按分差预算 8 扣除图域阈值 0.5 和 0.02 的余量。这是偏保守的候选筛选。放开分数时只看重建。逐点放宽时，每个交点端点可以独立选专家，常规采样只需存在可用专家。即使同一时刻被多个交点引用，也允许各次选择不同。每格为最少需放弃的原时间边数，分母始终相同。
+
+![固定采样网格下，放宽时间分段与门控分差时最少需放弃的时间边](results/patch_plan_split.png)
+
+| 模型 | 涉及的原时间边 | 限制分数，1 段 / 4 段 / 16 段 / 逐点 | 放开分数，1 段 / 4 段 / 16 段 / 逐点 | 放开分数且逐点时，含无合格专家位置的边 |
+|---|---:|---:|---:|---:|
+| KS A | 11,262 | 593 / 574 / 569 / 568 | 327 / 310 / 307 / 306 | 79 |
+| KS B | 12,655 | 715 / 697 / 693 / 691 | 482 / 468 / 464 / 461 | 93 |
+| Lorenz K8 | 5,345 | 57 / 57 / 57 / 56 | 4 / 2 / 2 / 2 | 0 |
+| Lorenz K23 | 5,619 | 19 / 19 / 17 / 17 | 0 / 0 / 0 / 0 | 0 |
+
+KS A、B 即使允许每个交点端点独立选专家，也需分别放弃 306、461 条边。其中 79、93 条边含有所有专家都达不到精度的位置。剩余至少 227、368 条边的损失来自同图冲突。Lorenz K23 在放开分数后存在完整的离散分配。它没有保证神经网络能学到这组标签，也没有保证图域连通、重叠区相容或连续区域上无碰撞。这里所有最优性结论只针对固定坐标、给定解码器和检出的有限约束，KS 交点还依赖观测间的插值。
+
+#### 留出交点上的必要条件
+
+对同一专家 $k$ 的一个坐标交点 $(x,y)$，记 $b(x)$ 为所有专家中最小的归一化重建误差，$a_k(x)$ 为排除专家 $k$ 后的最小值。两端至少有一端必须离开该图。允许两端自由选专家时，能达到的最小最坏误差为
+
+$$
+L_k(x,y)=\min\left\{\max(a_k(x),b(y)),\max(b(x),a_k(y))\right\}.
+$$
+
+$L_k>0.05$ 时，任何保留这组坐标和逆映射的路由都无法同时让两端精度达标并排除该冲突。将失败分成两种。一种是至少一端没有合格专家，另一种是两端各有合格专家，但唯一合格的都是 $k$。这里遍历加宽检索得到的全部交点，包含域外候选，每个交点独立计数。KS 用插值轨迹，Lorenz 用连续积分输出重新求根。数值求根存在容差，未检出失败只代表通过了这项必要条件。
+
+| 数据 | 交点总数 | 原专家，缺少覆盖 + 强制同图 | 原专家最坏 $L_k$ | target 失败 | frame 失败 | protected 失败 |
+|---|---:|---:|---:|---:|---:|---:|
+| KS A 验证扰动 | 5,605 | 1 + 91 | 0.14658 | 7 | 1 | 94 |
+| KS B 验证扰动 | 5,459 | 1 + 133 | 0.40037 | 58 | 65 | 134 |
+| KS A 测试扰动 | 6,607 | 97 + 43 | 0.21987 | 94 | 82 | 142 |
+| KS B 测试扰动 | 6,444 | 100 + 71 | 0.27179 | 110 | 97 | 173 |
+| Lorenz K8 | 43,139 | 0 + 0 | 0.03212 | 0 | 0 | 0 |
+| Lorenz K23 | 34,118 | 0 + 0 | 0.02772 | 0 | 0 | 0 |
+
+`target` 和 `frame` 使用接收专家实验中已训练的解码器。前者按交点选接收专家并拟合相应时间边，后者给每个训练帧额外训练一个重建最好的非首选专家。这里不使用它们的门控决策。KS 验证扰动的难点集中在两端被迫同图，测试扰动中更多交点至少一端缺少覆盖。`protected` 改善了常规重建，却没有相应减少这两类失败。Lorenz 上已检查的留出交点均存在精度合格的分配，实际门控仍有碰撞。
+
+#### 联合分配能否变成可用的门控
+
+单独用训练集求联合分配。每条原边取 5 个等间距点和全部检出交点，使用 7.48 分差筛选。先最大化覆盖数，再最小化各条已覆盖边的最大分差除以 8、最大重建误差除以 0.05 之和，沿同一条轨迹相邻且都覆盖的两边若选择不同专家，另加 0.5。四组两阶段求解均取得离散最优解。
+
+在原本域内的每个冲突上，`independent` 逐个选一侧及可接手专家，`coupled` 只允许联合分配指定的接收专家。都用原有的双向分数调整损失和核函数训练 200 步，单个分数的校正幅度最多为 4。每个冲突仍只选择一侧训练。加 `normal` 的版本另用 120 步拟合交接处的法向门控修正。推理输入不含时间边编号和分配表。
+
+按原始时间边统计，收到多个不同接收标签的边数由 19、16、2、1 降至全零。KS A、B 的联合标签中，实际在整段 6 个采样位置取得首选且原图退出的比例仅为 484 / 1,443 和 367 / 1,163。离散分配只约束指定的图，神经门控还可能激活其他图。
+
+下表每格为图内交点数和有向切换失败次数，括号内为有效有向切换总数。各方案的门控不同，切换总数也随之改变。KS 取测试扰动，Lorenz 汇总四组留出初值。本表基准为重新训练门控前的原始分区，与本节局部解码校正使用的法向门控基准分开统计。
+
+| 模型 | 原始分区 | 独立分配 | 联合分配 | 独立 + normal | 联合 + normal |
+|---|---:|---:|---:|---:|---:|
+| KS A | 246，65 (286) | 246，447 (770) | 253，437 (694) | 360，175 (870) | 260，209 (804) |
+| KS B | 246，65 (286) | 249，442 (774) | 246，418 (694) | 270，199 (858) | 259，202 (836) |
+| Lorenz K8 | 647，963 (9,368) | 185，720 (9,416) | 210，723 (9,686) | 191，86 (9,424) | 204，85 (9,678) |
+| Lorenz K23 | 651，685 (14,460) | 209，561 (14,794) | 218，555 (14,656) | 226，200 (14,796) | 223，182 (14,664) |
+
+联合分配消除了同一条边上的矛盾标签，未稳定优于逐交点训练。KS A 测试扰动使用联合分配时去掉 51 个旧交点，又新增 58 个。Lorenz K8 去掉 465 个又新增 28 个。图内单射性必须同时检查原有冲突和新进入图域的冲突。
+
+[离散分配](results/patch_plan_assignment.csv) · [分段最优解](results/patch_plan_split.csv) · [交点误差下界](results/patch_plan_floor.csv) · [门控训练](results/patch_plan_routing.csv) · [法向校正](results/patch_plan_normal.csv) · [图内交点](results/patch_plan_roots.csv) · [切换](results/patch_plan_contact.csv) · [重建与割线](results/patch_plan_scores.csv) · [生成](results/patch_plan_samples.csv)
+
 ## 运行设置
 
 每项实验用独立的标签保存到本目录的 out 下。PyTorch 模型文件、数据和逐批日志均留在运行目录。
@@ -4608,6 +4743,69 @@ python landing_series.py studyFW sdwpf traffic ettm1 solar ausgrid camel etth1 p
 python landing_report.py
 python landing_series_report.py
 python plot_landing.py
+```
+
+### 在低维坐标中校正解码器并联合分配交点两侧的时间边
+
+在下节拟合和汇总完成后运行，还需要 `studyHF` 的训练交点、`studyHI` 的接收专家、`studyLF` 与 `studyLP` 的留出交点。目录均相对于 `experiments/atlas/out`，每组任务用独立输出目录。参考门控、解码器和观测由签名核对。
+
+```bash
+set -e
+source=${SOURCE:-../..}
+for id in ks ksd l8 l23; do
+  case "$id" in
+    ks)  name=ks; start=combinedG/ks/clean ;;
+    ksd) name=ks; start=encodeI/ks/derivative ;;
+    l8)  name=lorenz; start=combinedG/3/clean ;;
+    l23) name=lorenz; start=combinedG/1/clean ;;
+  esac
+  patch_run() {
+    local entry=$1 job=$2
+    shift 2
+    python "$entry.py" "studyBK/$id" "$name" "study$job/$id" "$start" --source "$source" "$@"
+  }
+  held=(--seeds 20270822 20270829 20270905 20270912)
+  old=(--routes "studyLG/$id" --calib "studyLO/$id")
+  secant=("${old[@]}" --maps "studyMG/$id")
+  repair=("${old[@]}" --maps "studyNB/$id")
+  roots=(--roots "studyLF/$id" --fresh-roots "studyLP/$id")
+  search=(--search "studyHF/$id")
+  patch_run patch_risk NA "${secant[@]}" --mined "studyLE/$id" --train
+  patch_run patch_fit NB "${secant[@]}" --train
+  patch_run weld_eval NC "${repair[@]}" "${held[@]}" --contact
+  patch_run weld_eval ND "${repair[@]}" "${held[@]}"
+  patch_run weld_eval NE "${repair[@]}" --train
+  patch_run weld_eval NH "${repair[@]}" --sample --seeds 9501 9502
+  patch_run weld_eval NI "${repair[@]}" --sample --seeds 9503 9504
+
+  patch_run patch_plan NJ "${search[@]}" --train
+  patch_run patch_route_eval NK --routes "studyNJ/$id" --train
+  gate=(--routes "studyNJ/$id" --calib "studyNK/$id")
+  patch_run patch_route_eval NL "${gate[@]}" "${held[@]}" --audit roots "${roots[@]}"
+  patch_run patch_route_eval NM "${gate[@]}" "${held[@]}" --audit contact
+  patch_run patch_route_eval NN "${gate[@]}" "${held[@]}" --audit scores
+  patch_run patch_split NO "${search[@]}" --train
+  bank=("${repair[@]}" --receivers "studyHI/$id" --initial "studyMG/$id" "${search[@]}" "${roots[@]}")
+  patch_run patch_capacity NP "${bank[@]}" --train
+  patch_run patch_capacity NQ "${bank[@]}" "${held[@]}"
+  patch_run patch_route_eval NR "${gate[@]}" --sample --seeds 9501 9502
+  patch_run patch_route_eval NS "${gate[@]}" --sample --seeds 9503 9504
+  locked=("${repair[@]}" --tags protected)
+  patch_run weld_eval NT "${locked[@]}" --sample --seeds 9621 9622
+  patch_run weld_eval NU "${locked[@]}" --sample --seeds 9623 9624
+  if [[ "$name" == lorenz ]]; then
+    patch_run weld_eval NV "${locked[@]}" --seeds 20270919 20270926 --contact
+    patch_run weld_eval NW "${locked[@]}" --seeds 20270919 20270926
+  fi
+done
+for seed in 1 4 5; do
+  mesh=(circle sphere torus klein mobius --seed "$seed")
+  python patch_mesh.py studyNF "${mesh[@]}"
+  python patch_mesh.py studyNG "${mesh[@]}" --normal
+done
+python patch_repair_report.py
+python patch_plan_report.py
+python plot_patch_plan.py
 ```
 
 ### 固定门控和编码后联合拟合相邻解码器
