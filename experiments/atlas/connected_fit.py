@@ -69,7 +69,7 @@ def targets(x,adj,scores,mode,seed):
     raise ValueError(mode)
 
 
-def fit(net,x,ts,scale,adj,labels,cfg):
+def fit(net,x,ts,scale,adj,labels,cfg,extra=None):
     """A point learns its own label. Its expert reconstructs both ends of a sampled edge."""
     torch.manual_seed(cfg.seed)
     net.requires_grad_(False)
@@ -114,6 +114,8 @@ def fit(net,x,ts,scale,adj,labels,cfg):
         secant = ((r-s).square().mean(1)/dist).mean()
         distill = (pred-ref).square().mean()*scale**2
         loss = rec+.5*soft+.1*distill+.05**2*(route+.25*stable+secant)
+        if extra is not None:
+            loss = loss+extra(net,scores,k)
         loss.backward()
         opt.step()
         return torch.stack([rec,soft,route,stable,secant,distill]).detach()

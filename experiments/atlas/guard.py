@@ -124,7 +124,7 @@ def differential(net,x,k,span,radius2=None,noise=None):
     return inverse,symmetry
 
 
-def fit(net,x,ts,cfg):
+def fit(net,x,ts,cfg,pairs=None):
     torch.manual_seed(cfg.seed)
     net.requires_grad_(False)
     teacher = copy.deepcopy(net)
@@ -196,6 +196,8 @@ def fit(net,x,ts,cfg):
         if cfg.mode=='bridge' or use_diff:
             overlap = bridge(net,h,x,seam,direction,radius2)
         loss = ordinary+2*penalty+.25*overlap
+        if pairs is not None:
+            loss = loss+pairs(net)
         if use_chord:
             loss = loss+2*extra.loss(net,x,h)
         if use_diff:
