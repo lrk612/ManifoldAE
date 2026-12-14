@@ -2569,6 +2569,160 @@ code 在 11 个时间序列上都小幅降低重建误差，只有 4 组 Soft W1
 
 [迁移评测](results/bounded_transfer.csv) · [拟合参数](results/bounded_transfer_fit.csv) · [训练起点](results/bounded_guard.csv)
 
+### 对齐切平面和抑制曲率放大
+
+固定门控、训练起点和每个专家的 $d$ 维瓶颈。KS 和 Lorenz 的 $d=2$，解析流形沿用各自的本征维度。下面分开检验三个问题。相邻专家的解码切平面能否对齐？目标图的编码器能否正确地反解切向变化？一次坐标更新能否抵抗法向扰动？只用训练观测拟合，保持各专家独立解码，Soft 仍按 $\sum_k g_k D(A_k(h))$ 计算。
+
+**把两侧的切向量往同一方向调整。** 对两个专家共同覆盖的训练点 $x$，分别在 $y_i,y_j$ 上求解码切平面的正交基 $Q_i,Q_j$。对 $Q_i^\top Q_j$ 做奇异值分解，写成 $U\,\mathrm{diag}(c)\,V^\top$。取 $Q_i U$ 与 $Q_j V$ 的对应列 $a,b$。沿该方向的目标取中间单位向量 $m=(a+b)/\sqrt{2+2c}$。
+
+沿用上节的逐图高斯核位移场 $f_i$。在原最小二乘目标中，每个有向图对、每个方向额外加入
+
+$$
+\frac{\ell_i^2 c^2}{d(r_x-1)}
+\left\|D f_i(y_i)a-(m-a)\right\|_2^2.
+$$
+
+$r_x$ 是覆盖 $x$ 的专家数。只在 $r_x\ge 2$ 时计算，两方向正交时该项为零。4 套权重共得到 12,796 个有向图对样本。求解后仍将位移场的导数上界限制为 0.5，39 张图中有 11 张触发了缩放。field 只拟合位移，frame 加入切向约束。matched 和 paired 分别在这两种修正后再按更新后的解码器做一步投影。
+
+**抑制投影更新对解码曲率的敏感性。** 在坐标更新前计算残差 $r=x_t/t-\psi(z)$。按每张图训练支持集上 $\|D^2\psi(z)\|_F$ 的 95 分位数估计 $L$，作为曲率尺度。向原正规方程的对角线增加 $\gamma L\sqrt{\|r\|^2+(10^{-8}R_x)^2}$。adaptive 取 $\gamma=1.35$，light 取 0.135，fixed 用训练集平滑残差范数的中位数替代逐点值，系数为 1.35。damped 做两次 adaptive，第二次按第一次更新后的训练坐标重估 $L$。second 做两次原投影。系数是实验取值，分位数不提供全域上界。
+
+| 方案 | 训练准入 / 39 | 留出越域 / 12,028 | 修复 | 新增 | Soft W1 | Hard W1 |
+|---|---:|---:|---:|---:|---:|---:|
+| base | 39 | 1,698 | 0 | 0 | 0.156979 | 0.158862 |
+| field | 31 | 1,536 | 258 | 96 | 0.157610 | 0.159642 |
+| frame | 34 | 1,588 | 228 | 118 | 0.157766 | 0.159737 |
+| matched | 33 | 1,531 | 275 | 108 | 0.155421 | 0.157592 |
+| paired | 33 | 1,603 | 225 | 130 | 0.155578 | 0.157675 |
+| fixed | 39 | 1,709 | 20 | 31 | 0.157206 | 0.159086 |
+| light | 39 | 1,713 | 3 | 18 | 0.158555 | 0.160543 |
+| adaptive | 39 | 1,727 | 24 | 53 | 0.161048 | 0.163084 |
+| second | 37 | 1,706 | 7 | 15 | 0.154901 | 0.156895 |
+| damped | 39 | 1,716 | 14 | 32 | 0.159697 | 0.161817 |
+
+修复和新增均相对 base。生成使用 4 套权重与 9301 至 9304 四个采样种子的 16 组配对，表中报告等权均值。damped 恢复了原训练集的全部准入，但在留出集多出 18 次越域，相比 second 也有 10 次净增加。
+
+**解析流形。** 五个系统各 3 个种子，每组 4,096 个网格点。以下各行在训练、网格以及训练与网格之间的割线检查中均未观测到超限。重建按 15 组等权平均，越域相加，导数误差取最大值。
+
+| 方案 | Soft 重建 | 越域 / 5,282 | 往返导数误差 | 三图复合导数误差 |
+|---|---:|---:|---:|---:|
+| base | 0.0009793 | 7 | 0.3881 | 0.01922 |
+| field | 0.0002752 | 12 | 0.3924 | 0.02219 |
+| frame | 0.0003058 | 14 | 0.4012 | 0.02250 |
+| matched | 0.0002510 | 7 | 0.1979 | 0.00379 |
+| paired | 0.0002815 | 6 | 0.1962 | 0.00364 |
+| adaptive | 0.0009902 | 8 | 0.7022 | 0.04049 |
+| second | 0.0009730 | 6 | 0.1972 | 0.00498 |
+| damped | 0.0009748 | 5 | 0.5029 | 0.03360 |
+
+从 matched 到 paired，网格少了 1 次越域，但 KS 和 Lorenz 的留出轨迹净增 72 次。Lorenz K23 的四组初值 20261218、20261225、20270218、20270225 上，Soft 重建从 0.006788 降到 0.006695，交接失败从 52 次增加到 68 次。仅对齐解码切平面不能解决交接问题。
+
+**切平面对齐**　[轨迹](results/midplane_scores.csv) · [逐图](results/midplane_charts.csv) · [交接](results/midplane_boundary.csv) · [拟合](results/midplane_fit.csv) · [训练检查](results/midplane_audit.csv) · [重叠](results/midplane_overlap.csv) · [生成](results/midplane_draws.csv) · [网格](results/midplane_mesh.csv) · [网格拟合](results/midplane_mesh_fit.csv) · [精度](results/midplane_precision.csv)
+
+**曲率阻尼**　[轨迹](results/curvature_scores.csv) · [逐图](results/curvature_charts.csv) · [交接](results/curvature_boundary.csv) · [拟合](results/curvature_fit.csv) · [训练检查](results/curvature_audit.csv) · [重叠](results/curvature_overlap.csv) · [生成](results/curvature_draws.csv) · [网格](results/curvature_mesh.csv) · [网格拟合](results/curvature_mesh_fit.csv) · [精度](results/curvature_precision.csv)
+
+### 端点误差为什么能超过 1
+
+沿用上面的 $B_i,B_j$ 和 $y_i$，取 $A=B_i/\|B_i\|_F$，令 $B_j=QR$，其中 $Q$ 的列正交归一。记 $J=R\,D\phi_j(y_i)$，$A_\parallel=Q^\top A$，$A_\perp=A-QA_\parallel$。目标专家重建映射的导数为 $QJ$。沿源图切向传播的相对误差满足
+
+$$
+\|A-QJA\|_F^2 =
+\|A_\perp\|_F^2 +
+\left\|(JQ-I)A_\parallel+J A_\perp\right\|_F^2 .
+$$
+
+切平面错位 $\|A_\perp\|_F$ 至多为 1。第二项内部的两部分分别量化目标图在自身切向上的逆映射误差、沿目标法向输入却引起的切向响应。二者可以相互抵消，不能把三个范数的平方直接相加。另做一次对照，固定源图切向 $A$，让目标专家在原观测 $x$ 上重新求导，记录为表中的 direct。它只用于定位误差来源。
+
+![Lorenz 在不同位置的一阶误差和最坏端点的分量](results/transition_gain.png)
+
+图中统一使用 Lorenz 初值 20270321。左侧分别取双图共同覆盖的端点、其余端点和可见 Hermite 交接点上的最大一阶误差。中间给出最坏端点及其方向，右侧各分量取自这个端点。横轴为对数，虚线表示 1。
+
+| 权重和位置 | 方案 | 方向 | 实际误差 | direct | 切平面错位 | 切向逆误差 | 法向引入的响应 |
+|---|---|---|---:|---:|---:|---:|---:|
+| K8 最坏端点 | base | 5 → 3 | 2.903 | 2.826 | 0.323 | 3.039 | 1.019 |
+| K8 最坏端点 | preserve | 5 → 3 | 18.790 | 17.610 | 0.313 | 17.080 | 8.854 |
+| K8 最坏端点 | adaptive | 5 → 3 | 2.232 | 1.901 | 0.358 | 2.162 | 0.073 |
+| K23 最坏交接点 | base | 15 → 21 | 2.666 | 2.870 | 0.588 | 2.607 | 1.957 |
+| K23 最坏交接点 | preserve | 15 → 21 | 3.375 | 0.998 | 0.599 | 3.396 | 2.485 |
+
+- **K8 的大峰值发生在源图域外。** 12 种方案的端点最大值都出现在 5 → 3。preserve 的源图余量为 −1.249，目标图在原观测和重建点的余量均为 0.5。跳过源图引入的落点位移后，误差仍达 17.610。真正的共同覆盖内端点和交接点峰值分别为 0.456、0.438。域外压力测试不能直接判定域内的过渡失效。
+- **K23 的交接点本身就有问题。** preserve 的 15 → 21 在交接点两图余量均为 0.5。源图重建只移动了 $0.0110 R_x$，目标图余量已降到 −0.566。实际一阶误差从直接求导的 0.998 变为 3.375。交接处需要检查解码后的落点能否留在对方的有效域。
+
+[有向导数](results/transition_gain.csv) · [CPU 与 GPU 对照](results/transition_gain_replay.csv)
+
+### 按当前点的曲率调整投影步长
+
+用同一套 MLP 解码器逐层传播一阶和二阶导数。记 $B=D\psi(z)$，第 $a$ 个输出分量的 Hessian 为 $H_a$，$M=B^\top B+\lambda_0 I$。沿用原正则系数 $\lambda_0=0.01\,\mathrm{tr}(B^\top B)/d+10^{-12}$。设 $S=\sum_a r_a H_a$，比较两种无量纲尺度
+
+$$
+s_c=\|M^{-1/2} S M^{-1/2}\|_F,\qquad
+s_e=\|r\|_2\sqrt{\sum_a\|M^{-1/2}H_aM^{-1/2}\|_F^2}.
+$$
+
+contract 取 $s_c$，envelope 取其上界 $s_e$。求解 $M\Delta z=B^\top r/\sqrt{1+s^2}$，之后保留原位移上限和扩散时间权重。后缀 1、2 表示投影次数，分别和 base、second 配对。对可二阶求导的点，$\sqrt{1+s^2}M-S$ 正定，因为归一化的 $S$ 的谱范数不超过 $s$。这是逐点性质，无法保证整个编码映射的 Jacobian 满秩，也无法保证迭代收敛。ReLU 拐点不满足光滑前提。
+
+KS 使用主轨迹和扰动轨迹。Lorenz 保留 20270321 作对照，增加 20270404 和 20270411 两个独立初值。每组先比较相同步数，再检查单步和两步的差异。
+
+| 方案 | K8 端点 / 交接峰值 | K23 端点 / 交接峰值 | KS 1 割线超限 | KS 2 割线超限 | Soft W1 | Hard W1 |
+|---|---:|---:|---:|---:|---:|---:|
+| base | 2.903 / 0.508 | 4.228 / 2.666 | 3,366 | 3,069 | 0.156979 | 0.158862 |
+| contract1 | 0.805 / 0.925 | 2.037 / 1.978 | 5,145 | 4,725 | 0.156924 | 0.158836 |
+| envelope1 | 0.802 / 0.961 | 2.150 / 2.092 | 5,444 | 4,961 | 0.158021 | 0.159984 |
+| second | 17.865 / 0.447 | 1.290 / 1.295 | 2,963 | 2,971 | 0.154901 | 0.156895 |
+| contract2 | 2.186 / 0.692 | 1.763 / 1.627 | 3,526 | 3,671 | 0.155024 | 0.157023 |
+| envelope2 | 1.998 / 0.792 | 1.720 / 1.580 | 3,740 | 3,884 | 0.156486 | 0.158471 |
+
+峰值取 20270321 的相对一阶误差，割线超限取扰动轨迹，W1 仍取 16 组配对的均值。K8 上 envelope1 将端点峰值从 2.903 降至 0.802，但交接点峰值升至 0.961，割线超限从 20 对增加到 28 对。K23 的同一对照中割线超限从 122 对增至 250 对。
+
+在两个新增初值上，六种方法的 K8 和 K23 测试割线均未观测到超限，端点一阶峰值均低于 0.60。两组初值相加，每种方法在 K8 上都有 2 次端点失败、1 次交接失败，在 K23 上都有 28 次端点失败、5 次交接失败。新增样本没有再现原来的极端峰值，也没有显示阻尼减少了交接失败。
+
+**逐点曲率**　[轨迹](results/metric_scores.csv) · [逐图](results/metric_charts.csv) · [生成](results/metric_draws.csv)
+
+### 共享曲面在拟合邻域外的行为
+
+参考 [Sober 等的 Manifold Moving Least-Squares](https://arxiv.org/abs/1711.00765) 中的局部拟合思路，给所有专家的解码结果施加同一个观测空间映射。下面采用固定锚点和软加权，用于检查多个专家是否能共享几何信息，不沿用论文的理论保证。映射只读取每个专家从 $d$ 维坐标独立解码得到的 $y$，不读取原观测。
+
+取去重训练观测，按均值和均方根半径归一化。最远点法选 192 个锚点。每个锚点用最近 64 个训练点相对锚点的偏移做 SVD，前 $d$ 个方向给出局部平面。plane 只投影到该平面，quadratic 还用切向坐标和二次项回归法向残差。高斯带宽取锚点最近间距中位数的 0.6 倍，另设权重 $e^{-8}$ 的零位移项。平滑限制位移不超过 $0.05R_x$。该限幅不限制导数大小。
+
+为分开考察外推和位移强度，记 $w_j$ 为未归一化高斯权重，$r_j$ 为锚点 $c_j$ 到其第 64 个训练近邻的距离。令
+
+$$
+u_j=w_j\max\left(0,1-\|y-c_j\|^2/r_j^2\right)^3,\qquad
+s=\frac{\sum_j u_j}{0.25+\sum_j u_j}.
+$$
+
+scaled 和 trimmed 的总修正权重都取 $s$。scaled 按原高斯比例分配，trimmed 按 $u_j$ 的比例分配，所有窗口都为零时均保持原输出。两者还改变了拟合半径内的相对权重，不能把全部差异归因于半径外样本。
+
+| 训练权重 | 支持域内的观测与专家组合 | 半径外平均权重 | 不落入任何拟合球 | 平均总修正权重 |
+|---|---:|---:|---:|---:|
+| KS 1 | 32,417 | 86.50% | 26,445 | 8.83% |
+| KS 2 | 32,417 | 86.48% | 26,436 | 8.85% |
+| Lorenz K8 | 33,695 | 84.97% | 23,397 | 10.68% |
+| Lorenz K23 | 34,340 | 84.75% | 23,714 | 10.82% |
+
+对每个训练解码点，把对应局部拟合半径外的高斯权重相加后除以全部高斯权重，最后按点取平均，不计零位移项。下表每格依次为 Soft 重建与测试割线超限数。KS 取扰动轨迹，Lorenz 取 20261218 和 20261225，重建等权平均，超限数累加。
+
+| 方案 | KS 1 | KS 2 | Lorenz K8 | Lorenz K23 |
+|---|---:|---:|---:|---:|
+| base | 0.011908 / 3,366 | 0.012175 / 3,069 | 0.007466 / 0 | 0.007617 / 1 |
+| plane | 0.010291 / 4,998 | 0.010566 / 4,220 | 0.015538 / 296 | 0.015332 / 640 |
+| quadratic | 0.019917 / 386,054 | 0.020021 / 382,006 | 0.020268 / 1,907 | 0.020176 / 2,074 |
+| scaled | 0.011704 / 7,416 | 0.011974 / 7,082 | 0.008301 / 1,240 | 0.008480 / 1,175 |
+| trimmed | 0.011684 / 3,493 | 0.011954 / 3,201 | 0.007373 / 170 | 0.007589 / 221 |
+
+trimmed 相比 base 的四组平均重建均改善，但割线超限数均上升。15 套解析网格的平均 Soft 从 0.0009793 降至 0.0005292，越域仍为 7 次，最坏往返导数误差从 0.3881 上升至 0.4443。这组只检查重建和几何，未比较无条件生成。
+
+**共享曲面**　[轨迹](results/shared_surface_scores.csv) · [逐图](results/shared_surface_charts.csv) · [交接](results/shared_surface_boundary.csv) · [拟合](results/shared_surface_fit.csv) · [训练检查](results/shared_surface_audit.csv) · [网格](results/shared_surface_mesh.csv) · [网格拟合](results/shared_surface_mesh_fit.csv) · [精度](results/shared_surface_precision.csv) · [解码精度](results/shared_surface_layout.csv)
+
+### 数值核验
+
+Soft 同时检查干净输入和带噪输入。对每个专家独立解码后，在观测空间按概率求和。共享曲面对照还固定同一批 128 个输入和训练权重，比较按专家逐个调用与把样本和专家并到同一批次两种浮点计算顺序。
+
+- 在 20 个独立的共享曲面组合里，批量显式解码与模型输出逐元素相同。按专家逐个调用时，KS 第二套权重的 scaled 有 23 个带噪输出分量超过绝对误差阈值 $5\times10^{-5}$，最大 $7.0811\times10^{-5}$ 以内。该检查在两个轨迹划分中复用同一批输入。表中保留原始值，在解码精度表中标记为未通过原绝对阈值。按 $|\Delta|/(1+|y|)$ 计算的最大偏差为 $3.455\times10^{-5}$ 以内。该组合在曲面映射前已有 $9.54\times10^{-7}$ 量级的偏差。固定曲面输入只改变曲面计算的批次时，最大差异为 $2.39\times10^{-7}$ 以内。
+- 20 组以同一输入和权重转双精度逐组复算，批量与循环的最大差异低于 $1.65\times10^{-14}$。两种方式计算的都是解码后的观测加权和。
+- 切平面对齐、曲率阻尼和共享曲面共 238 项端点重算中，9 项原生精度误差超过 $2\times10^{-7}$，最大 $3.41\times10^{-7}$ 以内。使用同一权重做双精度重算后，最大差异低于 $7.64\times10^{-16}$。
+
+各项检查限定在给定训练档案、留出轨迹和解析网格上。割线超限代表单射的一个充分条件不再成立，不能由此推断已有精确坐标碰撞。当前结果仍未满足 [FORMULATION.md](../../FORMULATION.md) 的全部要求。
+
 ## 运行设置
 
 每项实验用独立的标签保存到本目录的 out 下。PyTorch 模型文件、数据和逐批日志均留在运行目录。
@@ -3516,6 +3670,75 @@ python secant_cases_report.py
 python selection_report.py
 python seam_planes_report.py
 python plot_seam_planes.py
+```
+
+### 切换导数分解、切平面对齐、曲率阻尼与共享曲面
+
+沿用上节的起点及 BK、DP。EA 在 GPU 上检查三种基线，EP 在 CPU 上复核全部方法的切换导数。EA 和 EP 读取同一套逐图选择权重。测试初值仅用于评测。汇总时先生成切平面和曲率两组表，随后核对导数。
+
+```bash
+set -e
+source=../..
+for id in ks ksd l8 l23; do
+  case "$id" in
+    ks)  name=ks; start=combinedG/ks/clean ;;
+    ksd) name=ks; start=encodeI/ks/derivative ;;
+    l8)  name=lorenz; start=combinedG/3/clean ;;
+    l23) name=lorenz; start=combinedG/1/clean ;;
+  esac
+  run_tracks() {
+    local study=$1
+    shift
+    "${driver[@]}" "studyBK/$id" "$name" "study$study/$id" "$start" --source "$source" "$@"
+  }
+  driver=(python transition_gain.py)
+  run_tracks EA --weights "studyDP/$id"
+  driver=(python geometry_gain.py)
+  run_tracks EP --weights "studyDP/$id"
+  for method in planes curvature; do
+    driver=(python geometry_study.py "$method" tracks)
+    if [[ "$method" == planes ]]; then
+      jobs=(EB EC ED EE EF EG)
+    else
+      jobs=(EI EJ EK EL EM EN)
+    fi
+    fresh=(--fresh)
+    if [[ "$name" == lorenz ]]; then
+      fresh+=(--seeds 20270218 20270225 20270314 20270321)
+    fi
+    run_tracks "${jobs[0]}" --check training
+    run_tracks "${jobs[1]}" --seeds 20261218 20261225
+    run_tracks "${jobs[2]}" "${fresh[@]}"
+    run_tracks "${jobs[3]}" --check overlap --seeds 20270218 20270225
+    run_tracks "${jobs[4]}" --check double
+    run_tracks "${jobs[5]}" --sample --seeds 9301 9302 9303 9304
+  done
+  driver=(python metric_trial.py)
+  run_tracks EQ --seeds 20270321 20270404 20270411
+  run_tracks ER --sample --seeds 9301 9302 9303 9304
+  driver=(python geometry_study.py surface tracks)
+  run_tracks ES --check training
+  run_tracks ET --seeds 20261218 20261225
+  run_tracks EW --check double
+  driver=(python surface_window.py tracks)
+  run_tracks EZ --check training
+  run_tracks FA --seeds 20261218 20261225
+  run_tracks FD --check double
+  driver=(python surface_replay.py)
+  run_tracks FG
+done
+for seed in 1 4 5; do
+  args=(circle sphere torus klein mobius --seed "$seed")
+  python geometry_study.py planes mesh studyEH "${args[@]}"
+  python geometry_study.py curvature mesh studyEO "${args[@]}"
+  python geometry_study.py surface mesh studyEY "${args[@]}"
+  python surface_window.py mesh studyFF "${args[@]}"
+done
+python geometry_report.py
+python transition_gain_report.py
+python metric_report.py
+python shared_surface_report.py
+python plot_transition_gain.py
 ```
 
 ### 特征混合辅助项对照

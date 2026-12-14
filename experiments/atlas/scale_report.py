@@ -76,7 +76,7 @@ def draws(root,case,name,K,tags,study,seeds):
 
 
 def gather(root,tags=TAGS,chord=False,*,studies=SPLITS,sampling=None,unguarded=(),replay=None,
-           changed_codes=()):
+           changed_codes=(),layout=None):
     data = dict(scores=[],charts=[],boundary=[],draws=[])
     training = {}
     for case,K in CASES.items():
@@ -99,7 +99,20 @@ def gather(root,tags=TAGS,chord=False,*,studies=SPLITS,sampling=None,unguarded=(
                         or split=='extra' and int(r['switches'])!=4):
                     raise ValueError('Wrong model, training pool or KS transition window.')
                 base = scores[split,'base']
-                check_test(r,base,splits[split],group,guarded=tag not in unguarded)
+                # A separate layout audit can verify the grouped mixture exactly.
+                # Keep the original per-expert loop discrepancy in the output.
+                checked = r
+                if layout is not None:
+                    audit = layout[case,tag]
+                    compare(audit,r,'noisy_check',0.)
+                    if (float(audit['grouped'])!=0. or float(audit['double_grouped'])!=0.
+                            or float(audit['mixed_ratio'])>5.e-5 or float(audit['double_noisy_check'])>1.e-10):
+                        raise ValueError('Mixture mismatch in independent layout replay.')
+                    if float(r['noisy_check'])>5.e-5:
+                        if not int(audit['native_rejected']):
+                            raise ValueError('Missing native mixture failure flag.')
+                        checked = dict(r,noisy_check=audit['double_noisy_check'])
+                check_test(checked,base,splits[split],group,guarded=tag not in unguarded)
                 if (int(r['rescued'])>int(base['owner_bad'])
                         or int(r['damaged'])>int(r['n'])-int(base['owner_bad'])
                         or tag=='base' and (int(r['rescued']) or int(r['damaged']))):

@@ -42,12 +42,14 @@ def decode_frame(expert_decoder,shared_decoder,z):
     return y,T
 
 
-def step(T,r,R):
+def step(T,r,R,extra=None):
     """Damped least squares with a smooth bound on the predicted observation change."""
     d = T.shape[-1]
     gram = T.transpose(1,2)@T
     rhs = (T.transpose(1,2)@r[:,:,None]).squeeze(-1)
     ridge = .01*gram.diagonal(dim1=1,dim2=2).mean(1)+1.e-12
+    if extra is not None:
+        ridge = ridge+extra
     if d==1:
         u = rhs/(gram[:,0]+ridge[:,None])
     elif d==2:

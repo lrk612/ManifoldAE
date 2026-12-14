@@ -22,7 +22,7 @@ def compare(cfg,models,x):
     return variants,records
 
 
-def main(compare):
+def main(compare,*,extra=()):
     cfg = options(spatial=True,audit=True)
     if cfg.explain or (cfg.check and (cfg.sample or cfg.fresh)):
         raise ValueError('Run independent diagnostics, generation and held-out scores separately.')
@@ -31,7 +31,7 @@ def main(compare):
         return compare(cfg,models,x)[0]
 
     if cfg.check=='double':
-        gate_direction_double.main(cfg,prepare)
+        gate_direction_double.main(cfg,prepare,extra=extra)
     elif cfg.check in ('training','overlap'):
         cfg.fresh = cfg.check=='overlap'
         log = []
