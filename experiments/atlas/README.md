@@ -3087,6 +3087,97 @@ KS 报扰动轨迹。Lorenz 对两组初值的误差及各组 P95 取均值。�
 
 [换图与交点](results/receiver_roots.csv) · [重建与交接](results/receiver_scores.csv) · [连通性](results/receiver_components.csv) · [配对采样](results/receiver_samples.csv)
 
+### 推开旧交点后，为什么图内仍会相交？
+
+**一对旧坐标分开后，交点可以沿着轨迹移动。** 在 KS A 测试轨迹上，整边约束让 246 对原碰撞中的 234 对在原时间位置分开，但重新求根找到 272 对图内碰撞。训练时让低维速度在邻近位置更一致，能在两套 Lorenz 模型上减少碰撞。把修正限制在单图内部还能保护已有交接，代价是重建与部分割线指标变差。
+
+![同一组留出观测的二维编码与移动后的交点](results/edge_shift.png)
+
+两条线来自 KS A 留出扰动轨迹，使用原模型专家 1 的同一套白化坐标。黑圈是重新求得的交点。右侧两个彩圈是左侧原碰撞的两个观测沿用各自时间戳重新编码的位置。蓝线的交点从第 10.889 帧移到 11.293 帧，橙线从 9.926 移到 9.878。帧数从 0 起算。图例取自跨边配对、漂移居中间一半且绘制点均在图域内的候选，选原交角正弦值最大的一个，便于观察。KS 仅验证观测空间 Hermite 插值，图中曲线位置未用于拟合。
+
+#### 分离同一对点与分离两段时间边
+
+固定 $d=2$、门控与解码器，在原专家编码末端增加平滑位移。输入为扩散网络当前可见的 $x_t/t$，噪声较大时缩小修正。使用最多 192 个高斯径向基函数，所有逆映射始终只接收二维坐标。以 $q$ 表示在原图域内白化并按观测尺度归一化的编码，修正为 $q'=q+F C$。所有拟合共同惩罚全图域的位移均方、沿时间边的位移增量均方及系数平方和，权重分别为 0.1、0.5、$10^{-5}$。
+
+在每个训练交点的两条时间边上各取五个等距点及原交点。候选方向是两边所有采样弦的正反单位法向。固定使原投影间隙最大的方向 $u$，记原投影重叠深度为 $b$。设 $m$ 为两侧原观测归一化距离的 10%。比较三种平方铰链损失，均做 300 步加速梯度迭代。
+
+- `point` 要求原交点对沿 $u$ 的有向间距至少为 $m$。
+- `reach` 在原交点处把要求提高到 $m+b$，控制推开幅度。
+- `span` 平均惩罚两侧共 36 种配对中有向间距小于 $m$ 的部分。若全部达标，则两条采样折线可严格分开。实际优化未必达标，连续编码曲线还需重新求根。
+
+每次都用新编码重新检索。训练每边四段，首轮留出每边八段，固定门控下的筛选额外余量为 0.5。Lorenz 两组初值 20270627、20270704 在连续积分输出上再次求根。下表在同一专家、同一对轨迹内先最大化配对数，再最小化两侧时间最大漂移的总和。0.5 帧和 2 帧独立求解。时间接近不能证明交点沿参数变化始终是同一个根。
+
+| 留出轨迹 | 原碰撞 | point / reach / span 新碰撞总数 | span 原位置分开 | 0.5 帧内匹配 | 2 帧内匹配 | 其中跨时间边 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| KS A | 246 | 279 / 300 / 272 | 234 | 179 | 223 | 63 |
+| KS B | 246 | 294 / 299 / 277 | 234 | 166 | 215 | 70 |
+| Lorenz K8 | 295 | 665 / 698 / 560 | 284 | 147 | 249 | 146 |
+| Lorenz K23 | 318 | 547 / 614 / 465 | 310 | 111 | 264 | 175 |
+
+“原位置分开”指原投影点用新模型编码后的距离大于 $10^{-7}$。例如 KS A 的 234 对中只有 30 对距离达到 $m$。在训练轨迹上另取不跨轨迹、时间区间不重叠的窗口。要求所有采样均在同一有效域，且通过两组 Hermite 曲线的 Bézier 控制点严格投影分离观测弧。计算 $q_a(s)-q_b(t)$ 在两时间区间直积边界上的绕数。非零绕数保证两条编码折线相交。零绕数允许方向相反的交点抵消。
+
+对 KS A 的 `span`，单边窗口原来绕数非零的 2,245 对中，更新后仍非零的有 1,320 对。把两侧向前后各延一条边，符合条件的窗口中有 1,404/1,592 对仍非零。两个分母对应各自通过窗口检查的样本。折线每边八段，未对采样点间的神经网络输出作连续认证。
+
+#### 用局部速度一致性改变图内坐标
+
+第二组训练只用原图域内时间连续的观测帧，无需预先知道交点。对每条边 $i$，以原白化坐标的两端均值为位置，找八个不共享端点的最近边。所有曲线在各自系统内等间隔采样，用单步增量 $v_i'=q'_{i+1}-q'_i$ 表示速度。记邻边集合为 $P$，$r$ 为原重建残差，$J$ 为固定逆映射对原白化坐标的导数，残差和导数使用相同的观测尺度。
+
+$$
+L_v=\frac{1}{|P|}\sum_{(i,j)\in P}\|v_i'-v_j'\|^2,\qquad
+L_r=\frac{1}{N}\sum_i\|r_i+J_i\Delta q_i\|^2.
+$$
+
+`motion` 使用 $L_v$，`faith` 使用 $L_r$，`blend` 两项相加。`ambient` 只把 `blend` 的邻边改成按观测中点选择。图、白化矩阵和导数在拟合前固定，四者用同一套图内训练帧基函数并解线性方程。$L_r$ 仅用于拟合，所有评测重新运行非线性解码器。速度一致性也可能来自坐标收缩，因此同时记录速度幅度、割线和重建。
+
+为保护门控重叠区，令 $s$ 为原打分，定义
+
+$$
+a_k=\prod_{j\ne k}p\left(\frac{s_k-s_j-0.5}{2}\right),\quad
+p(u)=v^2(3-2v),\quad v=\min(1,\max(0,u)).
+$$
+
+把位移乘 $a_k$。只要至少两张图共享该位置，每位专家的乘子及其对打分的导数都为零。`fence` 直接保护已拟合的 `motion`，`inner` 在保护下重拟合 $L_v$，`guided` 在保护下重拟合 $L_v+L_r$。逐点核对两套 KS 与两套 Lorenz 的所有评测划分，合计 24,844 个有向切换位置和 23,898 个有向重叠记录。三个版本在每个记录的源图编码与解码均与基线逐元素相同。这个性质保留了已有接缝缺陷。解码后若落到重叠区外，过渡导数仍能改变。
+
+#### 加密复核
+
+将每条时间边细分为 16 段。KS 扰动测试中，按 base / motion / inner / guided 顺序，A 从八段的 246 / 244 / 243 / 245 变为 246 / 245 / 247 / 246，B 从 246 / 238 / 250 / 244 变为 250 / 241 / 251 / 249。几对的差异可能随筛选密度改变。再用 KS 验证区间的 428 条完整扰动轨迹和 Lorenz 新初值 20270711、20270718 复核，参数不变。以下 Lorenz 计数按两组初值相加，误差为两组均值。
+
+| 复核 | 版本 | 图内碰撞 | 双侧首选碰撞 | 有向交接失败 | 超限割线 | Soft 重建 | Hard 重建 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| KS A | base | 297 | 291 | 77/284 | 713 | 0.011775 | 0.012389 |
+| | motion | 299 | 286 | 79/284 | 653 | 0.011794 | 0.012405 |
+| | inner | 303 | 297 | 77/284 | 681 | 0.011786 | 0.012397 |
+| | guided | 308 | 302 | 77/284 | 650 | 0.011163 | 0.011796 |
+| KS B | base | 283 | 278 | 78/284 | 173 | 0.011687 | 0.012272 |
+| | motion | 275 | 265 | 80/284 | 181 | 0.011723 | 0.012306 |
+| | inner | 283 | 278 | 78/284 | 193 | 0.011710 | 0.012292 |
+| | guided | 291 | 286 | 78/284 | 421 | 0.011217 | 0.011809 |
+| Lorenz K8 | base | 306 | 185 | 476/4704 | 1 | 0.007560 | 0.007578 |
+| | motion | 178 | 101 | 583/4704 | 168 | 0.007719 | 0.007764 |
+| | inner | 265 | 160 | 476/4704 | 52 | 0.007751 | 0.007763 |
+| | guided | 290 | 178 | 476/4704 | 14 | 0.007590 | 0.007607 |
+| Lorenz K23 | base | 363 | 280 | 335/7236 | 0 | 0.007606 | 0.007582 |
+| | motion | 206 | 150 | 524/7236 | 183 | 0.008024 | 0.008011 |
+| | inner | 306 | 246 | 335/7236 | 95 | 0.008553 | 0.008544 |
+| | guided | 337 | 264 | 335/7236 | 17 | 0.007770 | 0.007754 |
+
+Lorenz 上的变化在两组新初值分别成立。`motion` 减少了检出的交点，也增加了交接失败和割线超限。`inner` 保住了原来的交接，仍有新割线超限。KS A、B 的 `guided` 在常规轨迹、扰动测试和扰动验证中都降低了两种重建误差，但验证轨迹上的图内碰撞增多。训练近邻的一致性不足以保证整个图域单射，有限求根也可能遗漏近切触与边端点。
+
+#### 配对生成
+
+每套模型使用相同初始噪声，种子 9501 至 9504。表内为各自的平均生成距离。
+
+| 系统 | Soft base / motion / inner / guided | Hard base / motion / inner / guided |
+| --- | --- | --- |
+| KS A | 0.143879 / 0.143834 / 0.143967 / 0.143986 | 0.144157 / 0.144049 / 0.144150 / 0.144358 |
+| KS B | 0.177311 / 0.177271 / 0.177339 / 0.177221 | 0.178408 / 0.178331 / 0.178390 / 0.178356 |
+| Lorenz K8 | 0.125565 / 0.125016 / 0.125259 / 0.125496 | 0.127178 / 0.126700 / 0.126912 / 0.127124 |
+| Lorenz K23 | 0.124497 / 0.123999 / 0.123538 / 0.124262 | 0.122906 / 0.122459 / 0.121945 / 0.122679 |
+
+`motion` 相对 `base` 在 Soft 的 14/16、Hard 的 15/16 个配对中降低了生成距离。幅度较小，且同一系统两套模型共享随机输入。112 组干净及加噪输入上的 Soft 推理均与逐专家解码再加权相符，最大绝对差小于 $10^{-6}$。
+
+[交点示例](results/edge_trace.csv) · [分离约束](results/edge_fit.csv) · [绕数检查](results/edge_windows.csv) · [速度与重建](results/edge_flow.csv) · [重新求根](results/edge_roots.csv) · [逐点保护](results/edge_overlap.csv) · [交接与重建](results/edge_scores.csv) · [配对采样](results/edge_samples.csv)
+
 ## 运行设置
 
 每项实验用独立的标签保存到本目录的 out 下。PyTorch 模型文件、数据和逐批日志均留在运行目录。
@@ -4156,6 +4247,68 @@ python landing_series.py studyFW sdwpf traffic ettm1 solar ausgrid camel etth1 p
 python landing_report.py
 python landing_series_report.py
 python plot_landing.py
+```
+
+### 修改编码后重新求交与复核
+
+在 `experiments/atlas` 运行。先准备下一节的 `studyBK` 和 `studyHF`。只有训练边分离和绕数诊断使用基线的交点缓存，速度与重建拟合不读取交点。每次重新求根单独调用当前编码器。
+
+```bash
+set -e
+source=${SOURCE:-../..}
+for id in ks ksd l8 l23; do
+  case "$id" in
+    ks)  name=ks; start=combinedG/ks/clean ;;
+    ksd) name=ks; start=encodeI/ks/derivative ;;
+    l8)  name=lorenz; start=combinedG/3/clean ;;
+    l23) name=lorenz; start=combinedG/1/clean ;;
+  esac
+  edge() {
+    local entry=$1 job=$2
+    shift 2
+    python "$entry.py" "studyBK/$id" "$name" "study$job/$id" "$start" --source "$source" "$@"
+  }
+  held=(--seeds 20270627 20270704)
+  samples=(--sample --seeds 9501 9502 9503 9504)
+  fit=(--train --search "studyHF/$id")
+  search=(--parts 8 --buffer 0.5 "${held[@]}")
+  train=(--train --parts 4 --buffer 0.5)
+  first=(--weights "studyIA/$id")
+  flow=(--weights "studyIF/$id" --tags motion faith blend ambient)
+  inside=(--weights "studyIM/$id" --tags fence inner guided)
+  confirm=(--weights "studyIM/$id" --tags inner guided --motion "studyIF/$id"
+           --parts 16 --buffer 0.5 --seeds 20270711 20270718)
+
+  edge edge_fit IA "${fit[@]}"
+  edge edge_eval IB "${first[@]}" "${held[@]}"
+  edge edge_eval IC "${first[@]}" "${samples[@]}"
+  edge edge_roots ID "${first[@]}" "${search[@]}"
+  edge edge_roots IE "${first[@]}" "${train[@]}"
+  edge edge_flow IF --train
+  edge edge_eval IG "${flow[@]}" "${held[@]}"
+  edge edge_roots IH "${flow[@]}" "${train[@]}"
+  edge edge_roots II "${flow[@]}" "${search[@]}"
+  edge edge_eval IJ "${flow[@]}" "${samples[@]}"
+  edge edge_windows IK "${first[@]}" "${fit[@]}"
+  edge edge_windows IL "${flow[@]}" "${fit[@]}"
+
+  edge edge_flow IM --train --interior "studyIF/$id"
+  edge edge_eval IN "${inside[@]}" "${held[@]}"
+  edge edge_roots IO "${inside[@]}" "${search[@]}"
+  edge edge_roots IP "${inside[@]}" "${train[@]}"
+  edge edge_windows IQ "${inside[@]}" "${fit[@]}"
+  edge edge_eval IR "${inside[@]}" --sample --seeds 9501 9502
+  edge edge_eval IS "${inside[@]}" --sample --seeds 9503 9504
+  edge edge_confirm IT "${confirm[@]}"
+  edge edge_confirm IU "${confirm[@]}" --metrics
+  if [ "$name" = ks ]; then
+    edge edge_example IV "${first[@]}" --tags span --parts 16 --buffer 0.5
+  fi
+  edge edge_overlap IW "${inside[@]}" --seeds 20270627 20270704 20270711 20270718
+done
+python edge_train_report.py
+python edge_report.py
+python plot_edge_shift.py
 ```
 
 ### 在相同二维坐标上学习接收专家
