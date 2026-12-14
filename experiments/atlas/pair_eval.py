@@ -16,7 +16,7 @@ from pde.evaluate import generation_distance,sample
 from pde_transfer import even
 from manifolds.evaluate import wasserstein_distance
 from topology import _mesh
-from verify import encode
+from verify import encode,probabilities
 from report import table
 
 
@@ -71,7 +71,8 @@ def summarize(model,x,factor,timed=False,closed=False):
         y = model.autoencoder.decode(f.flatten(0,1)).unflatten(0,logits.shape)
         if not scores:
             y0 = model(.99*u,u.new_full((len(u),1),.99))[0]
-            diff = float((y0-(y*logits.softmax(1)[:,:,None]).sum(1)).abs().max())
+            p = probabilities(model.moe,logits)
+            diff = float((y0-(y*p[:,:,None]).sum(1)).abs().max())
             if not diff<=5.e-5:
                 raise ValueError(f'Explicit mixture error {diff}')
         scores.append(logits)
@@ -80,7 +81,7 @@ def summarize(model,x,factor,timed=False,closed=False):
     g,z,y = map(torch.cat,(scores,codes,predictions))
     info = adjacency(x,g,z,factor/math.sqrt(x.size(1)))
     owner = g.argmax(1)
-    mix = (y*g.softmax(1)[:,:,None]).sum(1)
+    mix = (y*probabilities(model.moe,g)[:,:,None]).sum(1)
     soft = (mix-x).double().square().mean().sqrt()*factor
     err = (y-x[:,None]).square().mean(2).sqrt()*factor
     hard = err.gather(1,owner[:,None]).squeeze(1)

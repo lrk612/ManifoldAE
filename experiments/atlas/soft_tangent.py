@@ -31,8 +31,13 @@ def tangent_terms(net,x,basis):
         routing.append(r)
         branch.append(b-v)
         residual.append(dmix-b-r)
-    # Equivalent to max(logits) - logits < .5 without reevaluating the gate.
-    overlap = (p>math.exp(-.5)*p.amax(1,keepdim=True)).sum(1)>1
+    # A compact weighting can be zero inside the original measured overlap.
+    if hasattr(net.moe,'probabilities'):
+        h = net.autoencoder.encode(.99*x,x.new_full((len(x),1),.99))
+        logits = net.moe.gate(h)
+        overlap = (logits.amax(1,keepdim=True)-logits<.5).sum(1)>1
+    else:
+        overlap = (p>math.exp(-.5)*p.amax(1,keepdim=True)).sum(1)>1
     return _norm(total),_norm(routing),_norm(branch),_norm(residual),overlap
 
 

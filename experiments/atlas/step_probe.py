@@ -10,7 +10,7 @@ from report import table
 from soft_tangent import tangent_terms
 from step_eval import arguments
 from tangent_validation import directions
-from verify import encode
+from verify import encode,probabilities
 
 
 @torch.no_grad()
@@ -23,7 +23,7 @@ def probe(net,x,basis):
         yz = [e(h) for e in net.moe.experts]
         f,z = (torch.stack(col,1) for col in zip(*yz))
         y = net.autoencoder.decode(f.flatten(0,1)).unflatten(0,s.shape)
-        p = s.softmax(1)
+        p = probabilities(net.moe,s)
         return s,p,y,z
 
     values,domains = [],[]

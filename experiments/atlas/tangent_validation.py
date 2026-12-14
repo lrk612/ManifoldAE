@@ -59,6 +59,10 @@ def run(cfg):
     folder.mkdir(parents=True,exist_ok=False)
     values = []
     def record(name,tag,net,mode,n,x,basis):
+        if getattr(cfg,'supported',False):
+            from implicit_mix import Supported
+            if not isinstance(net.moe,Supported):
+                net.moe = Supported(net.moe)
         row = dict(name=name,tag=tag,basis=mode,excluded=n-len(x),**probe(net,x,basis))
         print(name,tag,mode,row['soft_bad'],row['branch_bad'],row['added'],flush=True)
         values.append(row)
@@ -89,6 +93,7 @@ def run(cfg):
 if __name__=='__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('tag')
+    p.add_argument('--supported',action='store_true')
     p.add_argument('--source',type=Path,default=ROOT)
     p.add_argument('--device',default='cuda')
     torch.set_num_threads(1)

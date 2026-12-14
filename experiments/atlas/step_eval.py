@@ -15,7 +15,7 @@ from joint_eval import evaluate
 from readout_eval import splits
 from report import table
 from transition_check import transition_check
-from verify import encode
+from verify import encode,probabilities
 
 
 @torch.no_grad()
@@ -25,7 +25,7 @@ def explicit(net,x,ts):
     eps = torch.randn(x.shape,device=x.device,generator=torch.Generator(device=x.device).manual_seed(31))
     u = t*x+(1-t)*eps
     h = net.autoencoder.encode(u,t)
-    p = net.moe.gate(h).softmax(1)
+    p = probabilities(net.moe,net.moe.gate(h))
     y = []
     for e in net.moe.experts:
         z = e.encoder(h,t) if hasattr(e.encoder,'proposal') else e.encoder(h)

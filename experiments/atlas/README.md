@@ -1842,6 +1842,73 @@ $$
 
 [拟合筛选](results/implicit_constraint.csv) · [低维回代](results/implicit_position.csv) · [采样和导数](results/implicit_sample.csv) · [网格加密](results/implicit_grid.csv) · [局部修正](results/implicit_guard.csv) · [21 个系统](results/implicit_scope.csv)
 
+### 固定门控打分，限制参与 Soft 的专家
+
+只要一个专家在自己的有效域外输出变化很快，即使权重很小，也可能改变 Soft 导数。保留原始打分 $\ell_k$ 和所有候选域，沿用单位分解一节的三次截断函数 $b_k$，把 $m$ 设为 0.49，计算
+
+$$
+p_k=\frac{b_k\exp(\ell_k)}{\sum_j b_j\exp(\ell_j)},\qquad
+R(x)=\sum_k p_k D(A_k(h)).
+$$
+
+最高分对应的截断因子为 1，乘回指数项可保留原始 Top1。若打分连续，$p_k$ 的支撑满足 $\max_j\ell_j-\ell_k\le 0.49$，落在原来用 0.5 定义的开候选域内。这个包含关系只对打分定义的集合成立，不能证明坐标在其中处处可逆。
+
+- **raw** 使用阻尼和七步局部修正，$c=1$，路由为普通 Softmax。
+- **frozen** 固定全部参数，只在推理时替换 Soft 权重，隔离权重变化的影响。两组用同一批噪声，Hard 重建与采样应一致。
+- **fit** 在拟合共享末层的带噪逐专家约束中也使用 $p_k$。初始权重、专家编码器和打分网络保持冻结，位置与切向监督沿用原来的域内权重。三组均逐专家解码后在观测空间求和。
+
+![固定专家时的切向导数比较](results/mix_support.png)
+
+四个曲面各三个训练种子。重建和生成距离按 12 组等权平均，切向导数取 $128^2$ 上的最坏值。每组生成 5,000 个 Soft 和 5,000 个 Hard 样本。36 组干净端和带噪首批的 Soft 与独立逐专家解码再加权完全一致。
+
+| 设置 | Soft NRMSE | Hard NRMSE | Soft W1 | Hard W1 | Soft 导数最大误差 | 误差达到 1 的点数 |
+|---|---:|---:|---:|---:|---:|---:|
+| raw | 0.00023165 | 0.00000235 | 0.064258 | 0.064495 | 25.7286 | 5 |
+| frozen | 0.00000271 | 0.00000235 | 0.064484 | 0.064495 | 0.03820 | 0 |
+| fit | 0.00000275 | 0.00000241 | 0.064488 | 0.064496 | 0.03628 | 0 |
+
+raw 的 5 处超限在去掉权重导数项后仍全部存在，域内专家的最大误差为 0.0968。固定所有参数后，限制混合范围就能消除这些超限。两组 Hard 重建和 Hard W1 逐组相等。frozen 的平均 Soft W1 略有上升，单组与 raw 的最大绝对差为 0.00136。
+
+fit 在 $384^2$ 下有 0 / 171,928 次换图出域。$96^2$ 网格的 8,524 个切换处，两侧位置均通过，最大间隙为 0.000500。10,650 次有向换图没有发现奇异导数，最大往返导数误差为 0.12068，最大三图复合导数相对误差为 0.00799。有限网格下的零计数仍不足以证明换图处处精确可逆。
+
+**迁移检查**。不加隐式修正，不重新训练，直接在已有模型上对比 raw 和 frozen。五个解析流形的 matched12 模型各测 16,384 个点，两种权重都没有切向误差达到 1 的点。动力学模型上，压缩过渡区会增大权重对输入的导数。当重叠区的两个专家输出有差距时，路由项可能放大误差。
+
+| 固定模型 | 每模型沿轨迹取点数 | Softmax 超限数 | 截断后超限数 |
+|---|---:|---:|---:|
+| Lorenz K8 | 20,000 | 1 | 44 |
+| Lorenz K22 | 20,000 | 1 | 101 |
+| Lorenz K23 | 20,000 | 0 | 71 |
+| Lorenz K30 | 20,000 | 15 | 75 |
+| KS 原权重 | 8,988 | 76 | 211 |
+| KS 导数监督 | 8,988 | 69 | 205 |
+
+表中沿轨迹方向求导，阈值为相对恒等映射的导数误差范数达到 1。另用 32 近邻 PCA 的二维方向检查，Lorenz 与 KS 的六组也都增加。各模型复用同一系统的留出点，不能把行相加后当作独立样本数。不同系统的初始模型、专家接缝质量与解码修正均有差异。结果支持在专家已经相互兼容时限制混合范围，不能据此统一替换所有数据集的门控。
+
+[三组对照](results/mix_control.csv) · [带噪拟合与几何检查](results/mix_audit.csv) · [独立模型上的导数](results/mix_transfer.csv)
+
+### 用局部切平面学习法向修正
+
+在归一化观测空间拟合 $P(x)=x-N(x)$。$N$ 用 768 个随机 Fourier 频率和一个仿射项，和共享解码器分开拟合。令 $\widehat B_i$ 为 32 近邻拟合的正交切向基，$r_i$ 为邻域半径。解带 $10^{-7}$ 岭项的最小二乘问题
+
+$$
+\sum_i \left(\lVert N(x_i)\rVert^2+
+\frac{r_i^2}{16d}\lVert DN(x_i)-(I-\widehat B_i\widehat B_i^\top)\rVert_F^2\right).
+$$
+
+**独立检查投影**。五组各用 5,000 个训练点，固定训练投影和拟合种子 1。训练噪声与测试噪声独立，测试噪声固定为干净点云均方根半径的 1%。每组用 4,096 个网格点评估。解析切向和原始嵌入空间内的随机单位法向只用于评估。下表按系统等权平均，取频率分量标准差为 3 的一组。误差以训练半径为单位。
+
+| 训练噪声 | 加噪测试点修正前 | 修正后 | 干净点移动量 | 切向导数误差 | 法向响应 |
+|---|---:|---:|---:|---:|---:|
+| 0 | 0.00995 | 0.00238 | 0.00135 | 0.00950 | 0.2055 |
+| 0.01% | 0.00995 | 0.00237 | 0.00135 | 0.00951 | 0.2056 |
+| 1% | 0.00995 | 0.00265 | 0.00190 | 0.01222 | 0.2161 |
+
+此处测试的是投影映射本身。第二项实验把同一投影接到共享解码器后，替代低阶约束，沿用七步局部修正与截断权重，重新测试原候选域。
+
+在 $384^2$ 的 171,928 次有向换图上，频率分量标准差为 1、3、6 时分别有 1,889、1,108、1,593 次出域。标准差为 3 时，Sphere 72 次、Torus 351 次、Möbius 138 次、Klein 547 次。独立去噪实验中，训练噪声 1% 时干净点本身也会移动约 0.00190 个训练半径。这一偏差足以影响靠近候选域边界的换图结果。
+
+[接入共享解码器后的出域统计](results/mix_field.csv) · [独立加噪测试](results/mix_noise.csv)
+
 ## 运行设置
 
 每项实验用独立的标签保存到本目录的 out 下。PyTorch 模型文件、数据和逐批日志均留在运行目录。
@@ -2523,6 +2590,9 @@ for name in sphere torus mobius klein; do
     python implicit_sample.py "$tag" "$saved" studyAF/$id --source "$source"
     python implicit_grid.py "$tag" "$saved" studyAG/$id --source "$source"
     python implicit_guard.py "$tag" "$saved" studyAH/$id --source "$source"
+    python implicit_mix.py "$tag" "$saved" studyAJ/$id --source "$source" --mode fit
+    python implicit_control.py "$tag" "$saved" studyAK/$id --source "$source"
+    python field_screen.py "$tag" "$saved" studyAL/$id --source "$source"
   done
 done
 python probe_report.py
@@ -2537,6 +2607,10 @@ python implicit_scope.py studyAI --source "$source"
 python implicit_report.py
 python implicit_report.py --scope
 python plot_implicit.py
+python projection_noise.py studyAM2
+python tangent_validation.py studyAN --source "$source" --supported
+python mix_report.py
+python plot_supported.py
 ```
 
 ### 特征混合辅助项对照

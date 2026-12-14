@@ -38,6 +38,11 @@ def trained(state,saved,p,device,fraction=0.,damping=0.,weighting=None):
     if level is not None:
         net.autoencoder.dec = Projected(dec,level.to(device))
     # Preserve the tested tangent fit unchanged when the rank screen fails.
+    prepare_return(net,x,fraction)
+    return net,row
+
+
+def prepare_return(net,x,fraction):
     attach(net,x,0)
     if fraction:
         h = 8*x
@@ -47,7 +52,6 @@ def trained(state,saved,p,device,fraction=0.,damping=0.,weighting=None):
             z = e.encoder(h[use[:,k]])
             radius = float((z-z.mean(0)).norm()/len(z)**.5)
             e.decoder.radius = max(e.decoder.radius,fraction*radius)
-    return net,row
 
 
 def step(net,n):

@@ -28,6 +28,11 @@ def encode(net, x):
     return net.autoencoder.encode(.99*x,x.new_full((len(x),1),.99))
 
 
+def probabilities(moe,logits):
+    # Keep raw scores for all domain and adjacency diagnostics.
+    return moe.probabilities(logits) if hasattr(moe,'probabilities') else logits.softmax(1)
+
+
 def evaluate(net, x, margin=.5):
     """Coordinates can have different scales. Compare both paths after decoding."""
     base = net.autoencoder
