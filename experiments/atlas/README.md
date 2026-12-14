@@ -3473,6 +3473,72 @@ Soft 沿切向误差对真实混合输出求导，包含门控权重变化。KS 
 
 [筛查](results/segment_mined.csv) · [弧段改派](results/segment_route.csv) · [训练选择](results/segment_selection.csv) · [落点拟合](results/segment_fit.csv) · [图内碰撞](results/segment_roots.csv) · [分区连通性](results/segment_components.csv) · [切换细分](results/segment_contact.csv) · [固定位置回放](results/segment_replay.csv) · [轨迹评估](results/segment_scores.csv) · [生成](results/segment_samples.csv) · [点云训练](results/segment_mesh_fit.csv) · [网格评估](results/segment_mesh.csv)
 
+### 固定低维坐标，联合拟合切换处的解码值与导数
+
+**两张图在切换点解码出更接近的位置时，两侧速度向量的差异仍可能变大。** KS A 的验证扰动中，位置差 P95 从 0.0505 降到 0.0091，沿单位轨迹切向量的导数差 P95 从 0.593 升到 2.645。把切向尺度固定下来并约束图内近邻，能同时减小两种误差，但图内仍会出现新的割线超限。
+
+![在同一组图上对比位置差、速度差和图内割线超限数量](results/weld_contact.png)
+
+#### 学习的量
+
+轨迹实验用上一节的 `normal` 作为本节 `base`。冻结门控、共享网络和每个专家的二维编码器。记原有第 $i$ 张图的观测空间重建为 $Y_i(x)$，只给解码器加一个低维坐标的函数 $R_i(z_i)$。校正后的输出为 $F_i(x)=Y_i(x)+R_i(z_i(x))$，误差为 $e_i(x)=F_i(x)-x$。推理时仍按 $\sum_i g_i F_i(x)$ 合成 Soft 输出。对应同一个输入，图的归属和图内编码碰撞保持不变。
+
+每张图用训练坐标的协方差白化，最多 96 个高斯核，至多一半中心来自交接区。带宽取第 16 近训练点距离与最近其他中心距离两者较大值的 0.75 倍，下限 0.02。每个核除以核值总和加 0.05，再乘待求系数。将所有图的系数拼成矩阵 $W$，行数为 $P$。所有拟合都只用训练观测和模型输出。轨迹上的训练交接点来自共享帧和原始相邻帧之间两专家得分相等且并列最高的点，用 Hermite 插值和门控分差二分定位。两组都非空时各约占一半权重，每个位置的同一对专家只计一次。
+
+- `fit` 最小化域内点的平均 $\|e_i\|^2+0.1\|R_i\|^2$，加 $0.01\|W\|_F^2/P$。图域沿用门控最高分与该图分差小于 0.5 的判据。
+- `position` 另加交接点上的 $C(e_i,e_j)$，其中 $C(a,b)=\|a-b\|^2+(\|a\|^2+\|b\|^2)/2$。第二项将两侧锚定在输入观测上。
+- `align` 和 `plane` 在 `position` 上再约束导数。以交接点为原点，在 16 近邻的位移上求前 $d$ 个主方向，等分近邻平均平方距离，秩不足时跳过该处的方向项。对所得方向 $v$，前者惩罚 $\|D e_i v-D e_j v\|^2$，后者用 $C(D e_i v,D e_j v)$，把两侧的输出导数也拉向 $v$。
+- `unit` 沿用 `plane`，将每个有效方向的长度固定为 $r/\sqrt d$，其中 $r$ 是归一化重建误差 0.05 对应的观测距离。这样近邻很密的位置也有导数约束。
+- `slope` 和 `secant` 在 `unit` 上另加域内每个点到最近 16 个非重复训练点的平均 $r^2\|f(x)-f(x')\|^2/\|x-x'\|^2$。前者取校正量 $f=R_i\circ z_i$，后者取最终误差 $f=e_i$。上述各项都对校正系数构成二次目标，所有图联合求解。
+- `safe` 对每张图的 `secant` 系数乘一个 $[0,1]$ 内常数。原来通过的训练点和域内点对继续通过，原来合格的训练交接点精度仍需达标，再回溯检查该图训练均方误差不升且解码落点保留原有的域归属。测试时不再调节。
+
+#### 同一切换点的配对结果
+
+每个时间步细分 8 段，固定可见切换点 $p$ 和单位轨迹切向量 $v$。位置差是归一化的 $\|F_i(p)-F_j(p)\|$，速度差是 $\|(D F_i-D F_j)v\|$。每个切换点双向检查，任一方向的落点离开两图交集或归一化重建误差大于 0.05，计该方向失败。第三张图打断的区间单列，Lorenz K23 共 14 段，其余为零。轨迹切向仅检验一个方向。Lorenz 用四组留出初值，P95 是四个分位数的算术平均，计数相加。同一系统的两种配置共享数据。
+
+| 系统 | 位置差 P95，基准 → secant | 速度差 P95，基准 → secant | 有向失败，基准 → secant / 总数 | 修复 / 新增失败 | 割线超限，基准 → secant |
+|---|---:|---:|---:|---:|---:|
+| KS A 验证扰动 | 0.0505 → 0.0112 | 0.593 → 0.285 | 14 → 12 / 288 | 7 / 5 | 713 → 1,844 |
+| KS B 验证扰动 | 0.0495 → 0.0122 | 0.558 → 0.261 | 15 → 14 / 288 | 8 / 7 | 174 → 1,049 |
+| KS A 测试扰动 | 0.0474 → 0.0093 | 0.499 → 0.394 | 12 → 12 / 286 | 4 / 4 | 3,464 → 6,936 |
+| KS B 测试扰动 | 0.0476 → 0.0094 | 0.456 → 0.211 | 12 → 11 / 286 | 4 / 3 | 3,145 → 6,172 |
+| Lorenz K8 | 0.0214 → 0.0028 | 0.144 → 0.076 | 68 → 37 / 9,354 | 54 / 23 | 6 → 270 |
+| Lorenz K23 | 0.0190 → 0.0030 | 0.161 → 0.092 | 190 → 117 / 14,946 | 127 / 54 | 5 → 274 |
+
+对同域距离大于 $10^{-12}$ 的无序点对，若 $\|e_i(x)-e_i(x')\|\geq\|x-x'\|$ 就计一次超限。这个条件说明残差收缩的充分判据在该点对上不成立，不能由此判定坐标碰撞。KS A 验证扰动修复 406 对，同时新增 1,537 对。KS 常规测试每组只有 4 个切换点，两组有向失败始终为零，`secant` 却使原先零超限的两组分别出现 83、105 对超限，Soft 重建误差从 0.00334、0.00430 升至 0.00545、0.00598。
+
+交接还检查 $F_j(F_i(p))-F_i(p)$ 及其沿 $v$ 的导数，包含越域情况。后者的范数 P95 在 KS 两组验证扰动从 0.411、0.373 降至 0.339、0.337，在 Lorenz 两组从 0.134、0.147 降至 0.075、0.087。两侧切向同时被压缩也会使部分导数差变小，因此另对完整 Soft 映射求导，保留门控权重的变化。KS 常规测试两组的 Soft 切向误差 P95 分别从 0.081、0.175 升至 0.288、0.224。
+
+`safe` 在四组训练数据上均未新增点或割线超限。KS A、B 最受限制的图只保留约 0.000006 和 0.000036 倍校正，验证扰动位置差 P95 仍为 0.0505 和 0.0495。Lorenz K8、K23 留出切换失败降至 36、153 次，仍新增 5、4 对割线超限。逐图整体缩放会让少数点对限制整张图，训练保护也不会自动推广到留出观测。
+
+#### 无序训练点云与生成
+
+Circle、Sphere、Torus、Möbius、Klein 各取三个投影种子 1、4、5。每个训练点单独成序列，校正只见共享点，没有时间切换信息。Circle 坐标为一维，其余为二维。解析参数和真实切平面仅用于每组 4,096 点的网格测试。每种门控内对相同分区比较，Soft 重建与切向误差取 15 个网格的算术平均，越域按重叠区有向图对计数，检查第一张图的重建落点是否仍在目标图内。
+
+| 门控 | 解码校正 | Soft 重建 | 切向误差 RMS | 越域 / 有向图对 |
+|---|---|---:|---:|---:|
+| 原门控 | 无 | 0.000979 | 0.011463 | 7 / 5,282 |
+| 原门控 | fit | 0.000338 | 0.006449 | 10 / 5,282 |
+| 原门控 | secant | 0.000423 | 0.007141 | 12 / 5,282 |
+| 法向校正 | 无 | 0.000979 | 0.011465 | 14 / 5,306 |
+| 法向校正 | fit | 0.000337 | 0.006445 | 8 / 5,306 |
+| 法向校正 | secant | 0.000420 | 0.007108 | 12 / 5,306 |
+
+`fit` 和 `secant` 在 30 组配对中都降低了重建和切向误差，全部 270 行网格记录的训练、网格及跨集合割线超限均为零。越域仍会发生。以法向校正的门控为例，`secant` 在 Sphere 上将越域从 4 次降至 0，在 Klein 上由 5 次增至 8 次。
+
+生成用同一批初始噪声，取种子 9501 至 9504 的平均距离。表中每格为 Soft / Hard，越低越好。
+
+| 模型 | 基准 | fit | plane | secant | safe |
+|---|---:|---:|---:|---:|---:|
+| KS A | 0.143672 / 0.144125 | 0.148060 / 0.149111 | 0.150193 / 0.151041 | 0.152139 / 0.151876 | 0.143751 / 0.144153 |
+| KS B | 0.177244 / 0.178803 | 0.180951 / 0.182646 | 0.181899 / 0.183600 | 0.181694 / 0.182158 | 0.177345 / 0.178982 |
+| Lorenz K8 | 0.125516 / 0.126953 | 0.125362 / 0.127309 | 0.125184 / 0.127261 | 0.125147 / 0.127093 | 0.125418 / 0.126870 |
+| Lorenz K23 | 0.124530 / 0.122891 | 0.124700 / 0.123392 | 0.124029 / 0.122817 | 0.124376 / 0.123051 | 0.124412 / 0.122853 |
+
+`secant` 在 KS 两组上的 Soft 和 Hard 生成距离均升高，在 Lorenz 两组上的 Soft 略降、Hard 略升。126 行轨迹和 270 行网格中，干净与带噪输入的 Soft 和逐专家解码加权结果最大绝对差分别不超过 $8.35\times 10^{-7}$、$2.69\times 10^{-7}$。本节保留各项对照，未替换默认模型。
+
+[拟合](results/weld_fit.csv) · [切换与导数](results/weld_contact.csv) · [图内点对](results/weld_pairs.csv) · [原始时间步交接](results/weld_landing.csv) · [重建](results/weld_scores.csv) · [生成](results/weld_samples.csv) · [点云拟合](results/weld_mesh_fit.csv) · [网格评测](results/weld_mesh.csv)
+
 ## 运行设置
 
 每项实验用独立的标签保存到本目录的 out 下。PyTorch 模型文件、数据和逐批日志均留在运行目录。
@@ -4542,6 +4608,51 @@ python landing_series.py studyFW sdwpf traffic ettm1 solar ausgrid camel etth1 p
 python landing_report.py
 python landing_series_report.py
 python plot_landing.py
+```
+
+### 固定门控和编码后联合拟合相邻解码器
+
+使用下节的 `studyBK`、`studyLG`、`studyLO`、`segment_*.csv` 对照和相同的解析流形权重。在 `experiments/atlas` 运行，`SOURCE` 指向提供数据与归一化统计的仓库根目录。所有拟合仅使用训练集。
+
+```bash
+set -e
+source=${SOURCE:-../..}
+for id in ks ksd l8 l23; do
+  case "$id" in
+    ks)  name=ks; start=combinedG/ks/clean ;;
+    ksd) name=ks; start=encodeI/ks/derivative ;;
+    l8)  name=lorenz; start=combinedG/3/clean ;;
+    l23) name=lorenz; start=combinedG/1/clean ;;
+  esac
+  weld() {
+    local entry=$1 job=$2
+    shift 2
+    python "weld_$entry.py" "studyBK/$id" "$name" "study$job/$id" "$start" \
+      --source "$source" --routes "studyLG/$id" --calib "studyLO/$id" "$@"
+  }
+  held=(--seeds 20270822 20270829 20270905 20270912)
+  weld fit MA --train
+  weld smooth MG --train
+  for spec in 'MA MB MC MD' 'MG MH MI MJ'; do
+    read -r model contact heldout training <<< "$spec"
+    maps=(--maps "study$model/$id")
+    weld eval "$contact" "${maps[@]}" "${held[@]}" --contact
+    weld eval "$heldout" "${maps[@]}" "${held[@]}"
+    weld eval "$training" "${maps[@]}" --train
+  done
+  sample=(--maps "studyMA/$id" --extra "studyMG/$id" --tags fit plane secant safe --sample)
+  weld eval MN "${sample[@]}" --seeds 9501 9502
+  weld eval MO "${sample[@]}" --seeds 9503 9504
+done
+for seed in 1 4 5; do
+  mesh=(circle sphere torus klein mobius --seed "$seed")
+  python weld_mesh.py studyME "${mesh[@]}"
+  python weld_mesh.py studyMF "${mesh[@]}" --normal
+  python weld_mesh.py studyMK "${mesh[@]}" --smooth
+  python weld_mesh.py studyML "${mesh[@]}" --normal --smooth
+done
+python weld_report.py
+python plot_weld.py
 ```
 
 ### 用训练轨迹改派冲突弧段和校正交接
