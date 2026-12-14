@@ -2932,6 +2932,95 @@ Circle、Sphere、Torus、Möbius 和 Klein 各取 1、4、5 三个种子，在�
 
 [段对搜索](results/intersections.csv) · [连续轨迹复核](results/flow_witness.csv) · [图中两段轨迹](results/flow_segments.csv)
 
+### 固定专家后，门控能消除多少图内碰撞？
+
+**改派一段轨迹确实能消除同图碰撞，前提是有其他专家能接手。** 固定两套 KS K4 权重及 Lorenz K8、K23 权重，专家坐标维度均为 2。保留上节的 `base` 编码与解码，只对门控分数学习局部修正。碰撞指两个不同状态在同一专家的有效域内有相同的局部坐标。两点均首选该专家时另记一次双侧 Top1 碰撞。改派以后，原坐标映射仍会相交，但移出其中一点后，该交点不再违反该图域内的单射性。所有方案沿用同一图域门槛。
+
+![固定专家时的改派可行性、图内交点和有向交接失败](results/arc_gate.png)
+
+上图的 Lorenz 取 20270530、20270606，每个初值组有 10 条轨迹。KS A 和 B 对应 `ks` 和 `ksd`，使用相同的 428 条留出扰动轨迹。计数按专家、轨迹段对和交点分别累加。各模型对同一批候选分别检查，移除和新增都计入总数。同一系统的多套权重不是独立数据集。
+
+#### 不依赖离散割线的检索
+
+1. 按原始时间轴建边，禁止跨轨迹拼接。KS 训练主轨迹与 1,303 条扰动轨迹共 29,998 条边，Lorenz 训练集的 16 条轨迹共 31,984 条边。不同轨迹之间也搜索交点。同一条轨迹的相邻边共用端点，不纳入检索。拟合只使用训练观测，真实方程不进入损失或推理。
+2. 在观测空间对每条边做三次 Hermite 插值，对细分点重新编码。每个专家的坐标用原训练样本白化。对不共享端点的段对，先检查二维包围盒，再解子段弦的交点，最后沿观测插值曲线对真实编码器做双精度 Newton 求根。仅保留内部横截根，单位化坐标差小于 $10^{-9}$，夹角正弦大于 $10^{-4}$，归一化观测距离大于 $10^{-5}$。同一段对的参数按 $10^{-7}$ 网格去重。
+3. 记原始分数为 $s$，图域为 $m_k(x)=0.5+s_k(x)-\max_j s_j(x)>0$。先用两段弦和 0.5 的额外分数余量做备选专家统计。训练和主评测改用四段弦，额外余量为 2。只要边上至少一个细分点的 $m_k>-2$，该边就进入专家 $k$ 的筛选。该余量覆盖已采样位置允许的最大分差变化。弦筛选和有限采样仍会漏检。两轮检索的细分数和余量同时发生变化。
+4. Lorenz 留出轨迹还需在原始 DOP853 连续输出上再次求根，检查坐标差小于 $10^{-10}$，解码距离小于 $10^{-8}$，并重新检查夹角、观测距离、内点和两侧实际门控。KS 只在插值曲线上验证。两类数据的计数都只说明发现了多少个数值反例。
+
+两段检索重新找到了 20270502 的专家 7 反例。Lorenz K8 的 277 个双侧 Top1 训练交点中，270 个至少有一侧能由某一位其他专家同时重建交点和该边的五个等距位置，但仅有 39 个在这些位置均已处于备选图域。KS A 是 1,843 / 2,363 和 43 / 2,363。六处达标只用于筛选，不能保证整段都能重建。
+
+[两轮检索](results/arc_search.csv) · [备选专家](results/arc_access.csv) · [连续积分复核](results/arc_orbits.csv)
+
+#### 固定专家时的必要条件
+
+设同图交点两侧为 $x_a,x_b$，碰撞专家为 $k$。允许每个分数的修正量独立取 $[-B,0]$。在某一侧 $x$ 让 $k$ 退出图域，同时使 $j\ne k$ 成为最高分之一，所需的最小预算为
+
+$$
+b_{k\to j}(x)=\max\{\max_i s_i(x)-s_j(x),\;0.5+s_k(x)-s_j(x)\}.
+$$
+
+第一项要求 $j$ 可以胜出，第二项要求 $k$ 退出候选域。保留 $s_j$、将其余分数都降低 $B$ 可以同时达到这两个界。并列按有利情况处理。只在重建误差不超过 0.05 的备选专家中取最小值，再对两侧取最小值。若该值大于 $B$，当前预算无法在移出侧同时满足两个要求。如果两侧均无达标备选，**任意门控都不能在冻结专家的条件下同时做到该图无此碰撞、两侧都有准确的首选专家**。反过来，逐点可行仍可能破坏邻域连续性，或在接收专家内形成新的碰撞。
+
+| 四段检索 | 原图内碰撞 | 两侧均无准确备选 | 有备选但超出预算 2 | 逐点可行 | guard 移除 / 新增 | 剩余 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Lorenz K8 | 276 | 1 | 60 | 215 | 190 / 8 | 94 |
+| Lorenz K23 | 345 | 0 | 103 | 242 | 216 / 13 | 142 |
+| KS A | 245 | 65 | 150 | 30 | 17 / 5 | 233 |
+| KS B | 241 | 101 | 110 | 30 | 14 / 3 | 230 |
+
+[逐图条件](results/arc_bounds.csv) · [同批交点对照](results/arc_changes.csv) · [各方案汇总](results/arc_gates.csv)
+
+#### 训练与迁移
+
+对每个训练交点，分别尝试降低两侧的碰撞专家分数。要求去掉该专家后，接手者在该侧六处都是同一位首选专家，且六处独立重建均合格。选所需分差较小的一侧，预留 0.02 的余量。以该边中点为高斯核中心，宽度取第 24 个近邻距离与六点最大半径中较大者。只拟合非负系数 $w_{ck}$，只有该中心对应的碰撞专家有权重。修正后的分数为
+
+$$
+s'_k=s_k-B\,a(t)\left(1-\exp\left[-\sum_c w_{ck}\exp\left(-\frac{\|x_t/t-c\|^2}{2r_c^2}\right)\right]\right).
+$$
+
+$a(t)$ 由核宽平方中位数除以观测维度得到的方差与 $((1-t)/t)^2$ 决定，在干净评测时刻 0.99 为 1，噪声越大越弱。推理只使用当前扩散输入与时刻。Soft 逐专家解码后按新门控概率加权。82 行干净和带噪对照的最大绝对差分别不超过 $7.16\times10^{-7}$ 和 $8.35\times10^{-7}$。
+
+| 方案 | 训练条件 |
+| --- | --- |
+| plain | 预算 2，惩罚六处最坏的退出分差不足、接手者落后最高分的程度、训练帧分数改动与权重大小 |
+| guard | 增加两项惩罚，抑制重建超限的专家进入图域，抑制原来在图域外的交点变成域内碰撞 |
+| narrow | 同 guard，预算缩小到 0.5 |
+| nearby | 同 guard，接手者还要在交点的 24 近邻中已有首选点，排除该边的两个端点 |
+| slope | 同 guard，对训练时间边两端可能竞争的两位专家，惩罚分差增量的改变量超过原分差增量绝对值的一半 |
+| joint | 同时增加 nearby 筛选和 slope 惩罚 |
+
+每种方案独立训练 200 步，Adam 学习率 0.04。上述惩罚是软约束。即使完全保持两点间分差的变化方向，分差整体平移也可能改变零点。以每种方案自己的时间边首选变化定位交接，求两位专家的等分点。第三位专家分数更高时单记为 `interrupted`，其余每次计两个方向。接收失败指源专家解码后的重建误差超限，或解码落点离开两图共同覆盖。门控变化会改变分母。
+
+| 四段检索 | 双侧 Top1 碰撞 | 有向交接失败 | Soft 重建 | Hard 重建 |
+| --- | ---: | ---: | ---: | ---: |
+| Lorenz K8，base → guard | 172 → 65 | 448/4692 → 323/4696 | 0.007376 → 0.007034 | 0.007324 → 0.006845 |
+| Lorenz K23，base → guard | 263 → 96 | 336/7454 → 278/7508 | 0.007654 → 0.007545 | 0.007583 → 0.006747 |
+| KS A，base → guard | 234 → 222 | 65/286 → 166/464 | 0.011908 → 0.011971 | 0.012353 → 0.012558 |
+| KS B，base → guard | 228 → 219 | 65/286 → 231/558 | 0.012175 → 0.012688 | 0.012295 → 0.012518 |
+
+Lorenz 的误差取两组初值的等权均值，交接和交点取合计。KS 的两套模型在主轨迹上均未检出图内碰撞，表中为扰动轨迹。KS A 和 B 的扰动轨迹切换次数从 144 分别增到 233、280。`slope` 将切换次数控制在 150、148，交接失败为 65/298、67/294，但图内碰撞仍有 240、234 个。Lorenz K8、K23 的 `slope` 碰撞为 149、193 个。
+
+连通性另用时间边与对称观测近邻图的并集检查。在 8 近邻图上，按留出初值组、专家分别计数，Lorenz K8、K23 的有效域分量总数从 21、52 变为 23、54。训练图与 24 近邻检查也保留在表中。图连通不能证明图域是开球。四套权重分别用 9401 至 9404 配对采样，`guard` 在 16 次比较中有 10 次 Soft 生成距离下降。均值从 0.147675 降至 0.147669，幅度很小，K23 的均值略有上升。
+
+[核与目标数](results/arc_fit.csv) · [重建和交接](results/arc_scores.csv) · [图域连通性](results/arc_pieces.csv) · [配对生成](results/arc_draws.csv)
+
+#### 冻结方案后的八段检索
+
+保持余量 2 与所有训练权重不变，只把每条时间边细分为八段。已评测的 20270530 上，Lorenz K8、K23 基线的积分复核计数从 139、164 变为 140、165。KS A、B 扰动轨迹基线均检出 246 个，其中两侧都无准确备选的分别有 66、104 个。`guard` 剩余 235、236 个。新增两组 Lorenz 初值 20270613、20270620 单独汇总如下。
+
+| 新初值 | 图内碰撞 | 双侧 Top1 碰撞 | 有向交接失败 | Soft 重建 | Hard 重建 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| K8 base | 318 | 190 | 491/4742 | 0.007510 | 0.007482 |
+| K8 guard | 98 | 65 | 345/4724 | 0.007145 | 0.006981 |
+| K8 slope | 166 | 100 | 426/4696 | 0.007302 | 0.007132 |
+| K23 base | 345 | 268 | 313/7080 | 0.007971 | 0.007846 |
+| K23 guard | 150 | 103 | 259/7124 | 0.007884 | 0.007042 |
+| K23 slope | 215 | 145 | 277/7130 | 0.007803 | 0.007270 |
+
+`guard` 分别移除 227、206 个原碰撞，也新增 7、11 个碰撞。新初值支持 Lorenz 上的改进。KS 的受限程度、连通分量与残余交接失败表明，仅调整路由不足以得到跨系统通用的光滑图册。这里求交使用平面曲线，只验证了 $d=2$。
+
+[八段筛选](results/arc_fine_search.csv) · [积分](results/arc_fine_orbits.csv) · [交点](results/arc_fine_changes.csv) · [必要条件](results/arc_fine_bounds.csv) · [汇总](results/arc_fine_gates.csv) · [新初值交接](results/arc_fine_scores.csv)
+
 ## 运行设置
 
 每项实验用独立的标签保存到本目录的 out 下。PyTorch 模型文件、数据和逐批日志均留在运行目录。
@@ -4001,6 +4090,55 @@ python landing_series.py studyFW sdwpf traffic ettm1 solar ausgrid camel etth1 p
 python landing_report.py
 python landing_series_report.py
 python plot_landing.py
+```
+
+### 用训练轨迹上的坐标碰撞指导门控
+
+在 `experiments/atlas` 运行，沿用上一节的 `studyBK`。若原始数据与 KS 归一化权重存放在其他检出中，将 `SOURCE` 指向该检出的根目录。每个编号对应独立输出目录。先拟合，再做评测。Lorenz 的 20270502 用于复查已知案例。
+
+```bash
+set -e
+source=${SOURCE:-../..}
+for id in ks ksd l8 l23; do
+  case "$id" in
+    ks)  name=ks; start=combinedG/ks/clean ;;
+    ksd) name=ks; start=encodeI/ks/derivative ;;
+    l8)  name=lorenz; start=combinedG/3/clean ;;
+    l23) name=lorenz; start=combinedG/1/clean ;;
+  esac
+  arc() {
+    local entry=$1 job=$2
+    shift 2
+    python "arc_$entry.py" "studyBK/$id" "$name" "study$job/$id" "$start" --source "$source" "$@"
+  }
+  held=(--seeds 20270502 20270530 20270606)
+  dense=(--seeds 20270530 20270613 20270620)
+  arc search GN --train
+  arc access GP --train --search "studyGN/$id"
+  arc search GR --train --parts 4 --buffer 2
+  arc gate GT --train --search "studyGR/$id"
+  arc gate GX --train --search "studyGR/$id" --coherent
+  arc search GO "${held[@]}"
+  arc access GQ --search "studyGO/$id" "${held[@]}"
+  arc search GS --parts 4 --buffer 2 "${held[@]}"
+  for group in GT GX; do
+    case "$group" in
+      GT) jobs=(GU GV GW) ;;
+      GX) jobs=(GY GZ HA) ;;
+    esac
+    arc eval "${jobs[0]}" --weights "study$group/$id" --search "studyGS/$id" "${held[@]}"
+    arc eval "${jobs[1]}" --weights "study$group/$id" --search "studyGR/$id" --train
+    arc eval "${jobs[2]}" --weights "study$group/$id" --sample --seeds 9401 9402 9403 9404
+  done
+  models=(--weights "studyGT/$id" "studyGX/$id")
+  arc limits HB --search "studyGR/$id" "${models[@]}" --train
+  arc limits HC --search "studyGS/$id" "${models[@]}" "${held[@]}"
+  arc search HD --parts 8 --buffer 2 "${dense[@]}"
+  arc repeat HE --search "studyHD/$id" "${models[@]}" "${dense[@]}"
+done
+python arc_access_report.py
+python arc_report.py
+python plot_arc_gate.py
 ```
 
 ### 坐标修正、组合和连续时间复核
