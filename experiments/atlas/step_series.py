@@ -95,7 +95,7 @@ def evaluate(net,x,edges,scale=1.):
 
 
 @torch.no_grad()
-def run(name,cfg):
+def run(name,cfg,*,update=None):
     folder = OUT/cfg.tag/name
     folder.mkdir(parents=True,exist_ok=False)
     ds = load_data(name,cfg.device,root=cfg.source/'data/timeseries')
@@ -112,7 +112,7 @@ def run(name,cfg):
         return ds.from_ranks(split,idx).to(cfg.device)
 
     train = subset(ds.train,1)
-    full = Updated(copy.deepcopy(net),train).eval()
+    full = Updated(copy.deepcopy(net),train).eval() if update is None else update(net,train)
     checked = copy.deepcopy(full)
     table(folder/'guard.csv',guard(checked,train))
     models = dict(base=net,step=full,relative=checked)

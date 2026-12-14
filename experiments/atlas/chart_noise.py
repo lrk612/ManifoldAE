@@ -50,12 +50,12 @@ def candidates(cfg,net,x):
 
 
 @torch.no_grad()
-def run(cfg):
+def run(cfg,builder=candidates):
     dest = OUT/cfg.tag
     if cfg.sample or any((dest/key).exists() for key in ('boundary.csv','noise.csv')):
         raise FileExistsError(dest)
     net,_,x,scale,ts,ds = inputs(cfg)
-    models = candidates(cfg,net,x)
+    models = builder(cfg,net,x)
     models = {k:copy.deepcopy(m).eval().double() for k,m in models.items()}
     boundary,noise = [],[]
     for index,(split,tracks) in enumerate(splits(cfg,ds)):

@@ -54,18 +54,23 @@ def training_edges(x):
     return i[keep],j[keep]
 
 
-@torch.no_grad()
-def run(name,cfg,builder=None):
-    dest = OUT/cfg.tag/name
-    dest.mkdir(parents=True,exist_ok=False)
+def field_inputs(name,cfg):
     tracks,scale,models = fields(name,cfg,('matched',))
     net = models['matched'].to(cfg.device).eval().requires_grad_(False)
     raw = pde.load_data(name)['diffusion_train']
     stats = checkpoint(cfg.source/'log'/name/f'x{raw.shape[1]}_z64/seed1/normalization.pth')
     x = ((raw-stats['center'])/stats['scale']).to(cfg.device)
     ts = checkpoint(OUT/'pde_transfer/matched'/f'{name}_refined.pth')['ts']
+    return tracks,scale,net,x,ts
+
+
+@torch.no_grad()
+def run(name,cfg,builder=None,*,load=field_inputs,update=None):
+    dest = OUT/cfg.tag/name
+    dest.mkdir(parents=True,exist_ok=False)
+    tracks,scale,net,x,ts = load(name,cfg)
     print('field',name,x.shape,ts,flush=True)
-    full = Updated(copy.deepcopy(net),x,fit=blocked).eval()
+    full = Updated(copy.deepcopy(net),x,fit=blocked).eval() if update is None else update(net,x)
     relative = copy.deepcopy(full)
     table(dest/'guard.csv',guard(relative,x,training_edges(x),scale))
     models = dict(base=net,step=full,relative=relative)

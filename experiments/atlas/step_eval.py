@@ -103,8 +103,8 @@ def run(cfg,builder=variants):
     table(dest,rows)
 
 
-def arguments():
-    p = argparse.ArgumentParser(description=__doc__)
+def arguments(observed=False,parser=None):
+    p = parser or argparse.ArgumentParser(description=__doc__)
     p.add_argument('name',choices=('ks','lorenz'))
     p.add_argument('tag')
     p.add_argument('start')
@@ -112,6 +112,8 @@ def arguments():
     p.add_argument('--seeds',type=int,nargs='+',default=[20261220,20261222,20261223])
     p.add_argument('--sample',action='store_true')
     p.add_argument('--device',default='cuda')
+    if observed:
+        p.add_argument('--observed',action='store_true')
     torch.set_num_threads(1)
     return p.parse_args()
 

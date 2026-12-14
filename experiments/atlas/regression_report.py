@@ -100,10 +100,8 @@ def check_probe(r,ref,size,sites):
             raise ValueError('Invalid derivative extrema.')
 
 
-def collect(root,dest,studies=None):
-    studies = tuple(STUDIES if studies is None else studies)
-    if not studies or len(set(studies))!=len(studies) or not set(studies)<=STUDIES.keys():
-        raise ValueError('Expected distinct regression study codes.')
+def gather(root,studies):
+    """Validate each study before writing any of its dependent tables."""
     scores,detail,tangent,fits = [],[],[],[]
     for case,K in CASES.items():
         name,sizes,count = ('ks',KS,4096) if case.startswith('ks') else ('lorenz',LORENZ,5000)
@@ -111,7 +109,7 @@ def collect(root,dest,studies=None):
         reference,training = {},{}
         for study in sorted(studies):
             folder = root/('study'+study)/case
-            variants = STUDIES[study]
+            variants = studies[study]
             tags = ('base',*variants)
             tests = indexed(folder,'tests','split tag',(sizes,tags),name,K)
             pairs = indexed(folder,'pairs','split tag expert',(sizes,tags,experts),name,K)
@@ -157,7 +155,7 @@ def collect(root,dest,studies=None):
                     r = fit[tag,i]
                     n = int(pairs[next(iter(sizes)),tag,i]['train_support'])
                     compare(r,training.setdefault(i,r),'n before',1.e-8)
-                    limit = 64 if study in ('AR','AS','AU') else 256
+                    limit = 64 if study in ('AR','AS','AU','AX','BG') else 256
                     if int(r['n'])!=n or not 0<int(r['centers'])<=limit:
                         raise ValueError('Wrong fit size.')
                     if study=='AO' and 'd' not in r:
@@ -175,7 +173,7 @@ def collect(root,dest,studies=None):
                             compare(r,fit['dense',i],'centers switches')
                             if int(r['expanded'])<int(fit['dense',i]['expanded']):
                                 raise ValueError('Missing core members on temporal edges.')
-                        if study=='AU':
+                        if study in ('AU','AX','BG'):
                             keys = 'centers expanded switches'
                             if max(float(r[k]) for k in ('explained','p05'))>1.+1.e-6:
                                 raise ValueError('Invalid local affine explained fraction.')
@@ -188,8 +186,16 @@ def collect(root,dest,studies=None):
                         if tag=='coarse' and int(r['expanded'])!=n:
                             raise ValueError('Coarse control used additional training points.')
                     fits.append({'case':case,'study':study,'name':name,'K':K,'d':2,**r})
+    return dict(scores=scores,charts=detail,tangent=tangent,fit=fits)
+
+
+def collect(root,dest,studies=None):
+    studies = tuple(STUDIES if studies is None else studies)
+    if not studies or len(set(studies))!=len(studies) or not set(studies)<=STUDIES.keys():
+        raise ValueError('Expected distinct regression study codes.')
+    data = gather(root,{s:STUDIES[s] for s in studies})
     dest.mkdir(exist_ok=True,parents=True)
-    for key,batch in [('scores',scores),('charts',detail),('tangent',tangent),('fit',fits)]:
+    for key,batch in data.items():
         table(dest/f'regression_{key}.csv',batch)
 
 

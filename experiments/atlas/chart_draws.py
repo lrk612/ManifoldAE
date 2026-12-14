@@ -10,13 +10,13 @@ from chart_noise import candidates
 
 
 @torch.no_grad()
-def run(cfg):
+def run(cfg,builder=candidates):
     dest = OUT/cfg.tag
     if cfg.sample or 20261129 in cfg.seeds or len(set(cfg.seeds))!=len(cfg.seeds):
         raise ValueError('Pass distinct, fresh noise seeds.')
     dest.mkdir(exist_ok=True,parents=True)
     net,_,x,scale,ts,ds = inputs(cfg)
-    models = candidates(cfg,net,x)
+    models = builder(cfg,net,x)
     for seed in cfg.seeds:
         path = dest/f'{seed}.csv'
         if path.exists():

@@ -48,12 +48,12 @@ def validate(row,ref):
             raise ValueError('Pairwise discrepancy violates the triangle inequality.')
 
 
-def noise_rows(folder,case,name,K,splits,refs):
+def noise_rows(folder,case,name,K,splits,refs,tags=NOISY):
     records = rows(folder/'noise.csv')
     data = {(r['split'],r['tag']):r for r in records}
-    if len(data)!=len(records) or set(data)!=set(product(splits,NOISY)):
+    if len(data)!=len(records) or set(data)!=set(product(splits,tags)):
         raise ValueError('Unpaired perturbation results.')
-    for (index,split),tag in product(enumerate(splits),NOISY):
+    for (index,split),tag in product(enumerate(splits),tags):
         r = data[split,tag]
         s = refs[case,split,tag]
         compare(r,data[split,'base'],'name n flips seed scale')
@@ -70,15 +70,15 @@ def noise_rows(folder,case,name,K,splits,refs):
         yield dict(case=case,K=K,d=2,**r)
 
 
-def collect_draws(root,dest):
+def draws(root,study,tags_expected):
     """Do not count the initial seed or duplicate evaluation splits as replications."""
     result = []
     for case,K in CASES.items():
         name = 'ks' if case.startswith('ks') else 'lorenz'
         for seed in range(9101,9105):
-            block = rows(root/'studyAW'/case/f'{seed}.csv')
+            block = rows(root/study/case/f'{seed}.csv')
             tags = {r['tag']:r for r in block}
-            if len(block)!=len(NOISY) or set(tags)!=set(NOISY):
+            if len(block)!=len(tags_expected) or set(tags)!=set(tags_expected):
                 raise ValueError('Expected exactly one result per paired generation variant.')
             for tag,r in tags.items():
                 if int(r['seed'])!=seed or r['name']!=name or int(r['K'])!=K:
@@ -91,21 +91,22 @@ def collect_draws(root,dest):
                         raise ValueError('Invalid W1.')
                     delta[mode+'_delta'] = v-float(tags['base'][key])
                 result.append(dict(case=case,**r,**delta))
-    table(dest/'regression_draws.csv',result)
+    return result
 
 
-def collect(root,dest):
-    scores = [r for r in rows(dest/'regression_scores.csv') if r['tag'] in TAGS]
+def paired(root,scores,studies,checks,noisy):
+    """Join clean scores to boundary paths and antithetic perturbations."""
+    source = {'base':'base',**{t:s for s,tags in studies.items() for t in tags}}
     refs = {(r['case'],r['split'],r['tag']):r for r in scores}
     if len(refs)!=len(scores):
         raise ValueError('Duplicate endpoint reference.')
     result,noise = [],[]
     for case,K in CASES.items():
         name,splits = ('ks',KS) if case.startswith('ks') else ('lorenz',LORENZ)
-        noise.extend(noise_rows(root/'studyAV'/case,case,name,K,splits,refs))
+        noise.extend(noise_rows(root/('study'+noisy)/case,case,name,K,splits,refs,checks[noisy]))
         data = {}
-        for study,tags in [('studyAT',('base',*STUDIES['AS'])),('studyAV',NOISY)]:
-            records = rows(root/study/case/'boundary.csv')
+        for study,tags in checks.items():
+            records = rows(root/('study'+study)/case/'boundary.csv')
             group = {(r['split'],r['tag'],r['policy']):r for r in records}
             if len(group)!=len(records) or set(group)!=set(product(splits,tags,POLICIES)):
                 raise ValueError(f'Incomplete or duplicate boundary comparison for {case}.')
@@ -114,10 +115,10 @@ def collect(root,dest):
                     compare(r,data[key],' '.join(r),1.e-8)
                 else:
                     data[key] = r
-        for split,tag in product(splits,TAGS):
+        for split,tag in product(splits,source):
             ref = refs.pop((case,split,tag),None)
             if (not ref or ref['name']!=name or int(ref['K'])!=K or int(ref['d'])!=2
-                    or ref['study']!=('base' if tag=='base' else 'AU' if tag in STUDIES['AU'] else 'AS')
+                    or ref['study']!=source[tag]
                     or (int(ref['n']),int(ref['edges']))!=splits[split][:2]):
                 raise ValueError(f'Wrong endpoint reference for {case}/{split}/{tag}.')
             for policy in POLICIES:
@@ -130,11 +131,21 @@ def collect(root,dest):
                         or any(row[k]!=gate[k] for k in ('switches','inside','valid','interrupted','eq_error'))):
                     raise ValueError('Endpoint data or gate roots changed in a paired comparison.')
                 result.append(dict(case=case,K=K,d=2,**row))
-    if refs or len(result)!=140 or len(noise)!=50:
+    if refs:
+        raise ValueError('Unexpected endpoint references.')
+    return result,noise
+
+
+def collect(root,dest):
+    scores = [r for r in rows(dest/'regression_scores.csv') if r['tag'] in TAGS]
+    studies = {s:STUDIES[s] for s in ('AS','AU')}
+    checks = {'AT':('base',*STUDIES['AS']),'AV':NOISY}
+    result,noise = paired(root,scores,studies,checks,'AV')
+    if len(result)!=140 or len(noise)!=50:
         raise ValueError('Expected 70 matched model/split pairs on two paths and 50 noise checks.')
     table(dest/'regression_boundary.csv',result)
     table(dest/'regression_noise.csv',noise)
-    collect_draws(root,dest)
+    table(dest/'regression_draws.csv',draws(root,'studyAW',NOISY))
 
 
 if __name__=='__main__':
