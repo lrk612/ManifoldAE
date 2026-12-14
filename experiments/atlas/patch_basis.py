@@ -8,7 +8,7 @@ from torch import nn
 from prior import graph, farthest, prior
 
 
-def geometry(x,chain,seed):
+def geometry(x,chain,seed,d=1,k=2):
     """Graph-distance targets for the shared features, not expert coordinates."""
     n = len(x)
     y = x.cpu().numpy()
@@ -28,7 +28,7 @@ def geometry(x,chain,seed):
     # Each channel is the response to one graph landmark.
     h = np.exp(-.5*(distances/(.22*distances.max()))**2)
     h = (h-h.mean(0))/h.std(0).clip(1.e-6)
-    targets = prior(feature,1,2,32,seed)
+    targets = prior(feature,d,k,32,seed)
     return torch.as_tensor(h,device=x.device,dtype=x.dtype),targets
 
 

@@ -9,7 +9,8 @@ from patch_basis import geometry,regress,chain_jets,local_jets,Response
 
 
 def train(h,targets,steps):
-    moe = smooth(MoE_AE(64,1,2),6.).to(h.device)
+    k,d = targets[3].shape[1:]
+    moe = smooth(MoE_AE(64,d,k),6.).to(h.device)
     nn,scores,weight,coords,valid = targets
     neighbors = torch.as_tensor(nn,device=h.device)
     guide,w,z,valid = [torch.as_tensor(q,device=h.device,dtype=h.dtype)
