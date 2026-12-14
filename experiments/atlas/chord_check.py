@@ -54,13 +54,14 @@ def splits(cfg,ds):
         yield 'suffix',torch.cat([val.to(ds),ds],1)
 
 
-def generation(cfg,models,ds,scale,ts):
+def generation(cfg,models,ds,scale,ts,*,seed=None):
     if cfg.name=='ks':
         truth = even(even(ds.flatten(0,1),1000),FIELD_SAMPLES)
-        shape,seed = truth.shape,20261129
+        shape,default = truth.shape,20261129
     else:
         truth = prepare('lorenz',1)[2].numpy()
-        shape,seed = (SAMPLES,ds.projection_matrix.shape[0]),EVAL_SEED
+        shape,default = (SAMPLES,ds.projection_matrix.shape[0]),EVAL_SEED
+    seed = default if seed is None else seed
     noise = torch.randn(shape,generator=torch.Generator().manual_seed(seed)).to(cfg.device)
     rows = []
     for tag,net in models.items():

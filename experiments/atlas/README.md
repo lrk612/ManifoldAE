@@ -1909,6 +1909,109 @@ $$
 
 [接入共享解码器后的出域统计](results/mix_field.csv) · [独立加噪测试](results/mix_noise.csv)
 
+### 固定专家坐标，检查跨轨迹的逆映射
+
+每个专家只用 $d=2$ 的坐标 $z_k$ 修正自己的解码结果。全局编码器、门控、专家编码器和原解码器都冻结。记 $r_k(x)=\psi_k(\phi_k(x))-x$，拟合的修正为 $A_k(z_k)W_k$。先对白化坐标做最远点选中心，再用高斯权重混合局部仿射或二次多项式。高斯权重之和的分母加 0.05，使远离训练支持的修正自然衰减。推理不查训练点，不把观测送入局部逆映射。Soft 始终先逐专家解码，再在观测空间加权。
+
+KS 固定两组 K4 权重，主轨迹测试 1,313 帧，扰动测试和验证各 428 段，每段 21 帧。Lorenz 固定 K8、K23 各一组权重，分别取两组留出初值，每组 10 条轨迹、每条 2,000 帧。种子只改变测试初值。两组动力学都用二维坐标做压力测试，未假定吸引子恰好是二维光滑流形。
+
+| 对照 | 训练时的改动 |
+|---|---|
+| linear、quadratic | 最多 256 个中心，逐中心拟合残差，分别取一次和二次多项式 |
+| value、jet | 联合拟合一次基函数。原候选域外若有 8 近邻由本专家负责，则权重 0.15。jet 另拟合局部 PCA 切向逆 |
+| drift、span、weak | 在训练点的仿射张成空间上分别惩罚解码修正的导数、重建相对恒等映射的导数误差、较弱的同一约束 |
+| coarse、more、chord | 最多 64 个中心。固定字典后依次加入同一训练时段的补充点、12 近邻的归一化割线损失 |
+| dense、edges、slopes | 用同一时段内全部去重训练点。edges 对每次 Top1 切换涉及的两位专家，在两个端点各加权 4，重复端点只加一次。slopes 再约束相邻帧的残差斜率 |
+
+候选域用最大门控分数与本专家分数之差小于 0.5 定义。KS 和 Lorenz 的原训练池分别有 4,096 和 5,000 个点。完整时段各有 31,302 和 32,000 个不同点。时间边仅在单条轨迹内构造。除 linear 和 quadratic 外，所有修正用原训练池逐专家检查点误差与域内所有点对。先迭代加入超限约束，再沿修正方向缩短步长。设 $R$ 为原训练池均方根半径，原残差割线斜率为 $\rho_0$。修正后的点误差上界取原误差与 $0.0499R$ 中较大者，斜率上界取 $\max(\rho_0,0.97+0.03\rho_0)$。这项检查不覆盖补充点或连续域。
+
+$$
+\rho_k(x,y)=\frac{\lVert r_k(x)-r_k(y)\rVert}{\lVert x-y\rVert}.
+$$
+
+若两点编码碰撞，必有 $\rho_k=1$。统计 $\rho_k\ge1$ 的点对反映单射充分条件失效，不能据此断言碰撞。重叠区按专家分别计数。固定编码器后，真实的坐标碰撞不会被解码校正消除。
+
+KS 第一组的主轨迹 Hard NRMSE 从 0.00400 降到 linear 的 0.00148，但原训练池割线超限由 0 增至 44。加约束的 jet 在原训练池保持 0，扰动测试的超限却从 9,961 增到 22,021。下图中四个修正与六个测试条件组成的 24 次配对都降低了 Hard NRMSE。Lorenz 的 16 次配对里，15 次留出割线超限增多，1 次持平。
+
+![固定域上的重建、切换与割线检查](results/regression_transfer.png)
+
+### 在两个相邻帧之间检查接缝
+
+端点检验要求同一次切换的两位专家在两帧上都满足归一化重建误差不超过 0.05。另用直线和三次 Hermite 曲线插值，在每条切换边上二分寻找一次两位专家得分相同的位置。Hermite 内点用中心差分，两端用单边差分。若第三位专家得分更高，则单独计数，不把该点算作两位专家的可见交接。沿插值曲线的单位速度计算两位专家重建的方向导数差。它只测一个方向，完整的过渡 Jacobian 仍在端点另测。
+
+下表用 Hermite 路径。箭头左侧是原模型，右侧是 edges。仅域外失败表示超阈值的专家与端点组合全部落在对应专家的候选域外。可见交接失败仍以两位专家中较大的重建误差超过 0.05 为准。
+
+| 测试组 | 端点失败 / 切换 | 其中仅域外失败 | 交接失败 / 可见交接 | 第三专家更高 |
+|---|---:|---:|---:|---:|
+| KS 第一组扰动 | 9 → 8 / 144 | 0 → 1 | 7 → 4 / 143 | 1 |
+| KS 第二组扰动 | 8 → 5 / 144 | 0 → 1 | 6 → 3 / 143 | 1 |
+| Lorenz K8 两组初值 | 2 → 1 / 2,321 | 0 → 0 | 2 → 0 / 2,314 | 7 |
+| Lorenz K23 两组初值 | 40 → 34 / 3,717 | 27 → 26 | 5 → 2 / 3,642 | 75 |
+
+Lorenz K23 直线插值有 3,638 个可见交接，失败同为 5 → 2。缩小检验范围能区分跨帧外推和交接处误差。两种插值都不能保证还原真实轨迹，也不保证发现区间内的所有切换。
+
+### 低维坐标可以恢复哪些观测分量
+
+[What kills v-prediction? A Patch-wise PCA Perspective on Pixel-Space Flow Matching](https://arxiv.org/abs/2611.12852v1) 的第 4.4 节及附录 B 讨论固定低秩线性观测下的条件均值补全。这里的门控和专家坐标都依赖输入，不能直接套用其端点定理。本文采用的时间方向与该文相反，$x_t=t x+(1-t)\epsilon$。模型预测干净观测，再用 $\hat v=(\hat x-x_t)/(1-t)$ 计算损失，已有显式的带噪状态项。直接给 $\psi_k$ 注入 $x_t$ 会破坏仅凭 $z_k$ 重建的检验。
+
+在 edges 的原拟合目标上，每个训练点取同一专家训练集的 32 个邻点。用邻域均值中心化得到 $\delta x,\delta z$。设 $B$ 为修正后专家解码器关于局部坐标的 Jacobian，$J$ 为 $\phi_k(x)=E_k(E(0.99x,0.99))$ 对 $x$ 的 Jacobian。对每个点使用与 edges 相同的权重，新增
+
+$$
+(0.025R)^2
+\frac{\mathbb E\lVert\delta x-B\delta z\rVert^2+
+      \sigma^2\lVert BJ\rVert_F^2}
+     {\mathbb E\lVert\delta x\rVert^2}.
+$$
+
+- obs_cov 在观测空间取邻点，code_cov 在白化后的专家坐标中取邻点，两者都设 $\sigma=0$。
+- noise_cov 只在 code_cov 基础上令 $\sigma=0.01/0.99$。这对应于低维输入受一阶扰动 $\sigma J\epsilon$ 时的额外预期平方误差。原编码器、拟合基、训练点和端点权重不变。各方法最后分别检查训练约束并限幅。
+- 单个邻域若可自由选择 $B$，最优线性系数可取 $C_{xz}(C_{zz}+\sigma^2 JJ^\top)^\dagger$。实际拟合时所有点共享同一个专家的参数。表中 explained 为局部最优线性系数可解释的方差比例，按训练点平均。它依赖邻域选择，不是网络重建精度或本征维度估计。
+
+在 $t=0.99$ 给每帧施加一对正负高斯噪声。设 $b=(\hat x(0.99x)-x)/0.01$，$u=(\hat x(x_t)-\hat x(0.99x))/0.01$。所有平方误差按观测维度取平均。逐样本验证
+
+$$
+L_{\rm Soft}=\lVert b\rVert^2+\lVert u\rVert^2+2\langle b,u\rangle,\qquad
+\sum_k g_k L_k = L_{\rm Soft}+\sum_k g_k\lVert\hat v_k-\hat v\rVert^2.
+$$
+
+第一式分开干净重建偏差、噪声响应和交叉项。第二式中所有专家都先独立解码，最右项为专家分歧。50 组扰动对照中，实际 Soft 与显式逐专家加权的最大绝对差为 0。另在各模型从切换时刻到 0.99 的混合时间批次上验证 Soft 和 Hard，单精度 Soft 最大绝对差小于 $10^{-6}$。
+
+| 测试组 | 解码修正 | Soft NRMSE | 端点失败 | 交接失败 | 留出割线超限 | 噪声响应 | Soft v-loss | 专家分歧 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| KS 第一组 | base | 0.01364 | 9 | 7 | 9,961 | 0.03970 | 1.89925 | 0.71727 |
+| | code_cov | 0.01278 | 8 | 4 | 10,527 | 0.04181 | 1.67385 | 0.66420 |
+| | noise_cov | 0.01254 | 6 | 3 | 9,346 | 0.03394 | 1.60569 | 0.70491 |
+| KS 第二组 | base | 0.01385 | 8 | 6 | 7,506 | 0.03499 | 1.95197 | 1.90077 |
+| | code_cov | 0.01184 | 5 | 3 | 7,920 | 0.03726 | 1.43917 | 1.79175 |
+| | noise_cov | 0.01239 | 5 | 3 | 7,372 | 0.02972 | 1.56452 | 1.86875 |
+| Lorenz K8 | base | 0.00765 | 2 | 2 | 103 | 0.03299 | 0.06043 | 0.02036 |
+| | code_cov | 0.00743 | 1 | 0 | 143 | 0.03299 | 0.05884 | 0.02030 |
+| | noise_cov | 0.00742 | 1 | 0 | 143 | 0.03298 | 0.05881 | 0.02036 |
+| Lorenz K23 | base | 0.00790 | 40 | 5 | 202 | 0.03322 | 0.06236 | 0.02861 |
+| | code_cov | 0.00768 | 35 | 2 | 210 | 0.03323 | 0.06075 | 0.02889 |
+| | noise_cov | 0.00768 | 35 | 2 | 210 | 0.03322 | 0.06075 | 0.02909 |
+
+KS 为扰动测试，Lorenz 的计数跨两个初值种子相加，误差取两组均值。交接采用 Hermite 路径。对比 code_cov，加入噪声项使两套 KS 的噪声响应分别下降约 19% 和 20%，但第二套权重的干净偏差项从 1.403 增至 1.536，抵消了响应降幅。两套 Lorenz 的噪声响应基本不变。在 Lorenz K8 上，edges 已经取得相同的交接失败数和割线超限数。不能把全部改善归因于噪声项。
+
+#### 更换初始噪声后的生成距离
+
+固定所有权重，使用 9101 至 9104 四个新噪声种子。各行都是配对距离均值，不含默认种子 20261129。code_cov 和 noise_cov 之间只改变噪声协方差项，并按相同规则各自限幅。最后一列比较 noise_cov 与 code_cov。
+
+| 系统 | 模式 | base | edges | obs_cov | code_cov | noise_cov | 距离降低次数 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| KS 第一组 | Soft | 0.172533 | 0.176723 | 0.177101 | 0.176192 | 0.155274 | 4/4 |
+| | Hard | 0.172284 | 0.175337 | 0.176049 | 0.174970 | 0.155163 | 4/4 |
+| KS 第二组 | Soft | 0.192592 | 0.194457 | 0.195605 | 0.194530 | 0.161601 | 4/4 |
+| | Hard | 0.196059 | 0.197542 | 0.198207 | 0.197447 | 0.166335 | 4/4 |
+| Lorenz K8 | Soft | 0.150335 | 0.150606 | 0.150494 | 0.150541 | 0.150821 | 0/4 |
+| | Hard | 0.151327 | 0.151684 | 0.151545 | 0.151590 | 0.151782 | 0/4 |
+| Lorenz K23 | Soft | 0.141598 | 0.141700 | 0.141680 | 0.141678 | 0.141873 | 0/4 |
+| | Hard | 0.139689 | 0.139873 | 0.139867 | 0.139920 | 0.140079 | 0/4 |
+
+两套 KS 权重的 Soft 和 Hard 生成距离均在四次复验中改善。两套 Lorenz 权重的变化很小，方向均相反。四次复验衡量固定模型对初始噪声的敏感性，未覆盖独立训练种子。KS 第二组的验证扰动上，noise_cov 相对 base 的割线超限还从 1,069 增至 1,079。保留为消融实验。
+
+[逐组得分](results/regression_scores.csv) · [逐专家割线](results/regression_charts.csv) · [导数](results/regression_tangent.csv) · [拟合与限幅](results/regression_fit.csv) · [交接位置](results/regression_boundary.csv) · [噪声分解](results/regression_noise.csv) · [配对生成](results/regression_draws.csv)
+
 ## 运行设置
 
 每项实验用独立的标签保存到本目录的 out 下。PyTorch 模型文件、数据和逐批日志均留在运行目录。
@@ -2611,6 +2714,42 @@ python projection_noise.py studyAM2
 python tangent_validation.py studyAN --source "$source" --supported
 python mix_report.py
 python plot_supported.py
+```
+
+### 轨迹留出、接缝插值和局部协方差
+
+每个入口使用同一份训练数据和起点。`source` 指向数据及归一化权重所在的项目目录。每轮采样重新按相同训练数据拟合确定性修正，使用相同初始噪声。KS 用 192 个样本，Lorenz 用 5,000 个样本。生成距离每个模型测一次，不随测试划分重复取平均。
+
+```bash
+set -e
+source=../..
+for id in ks ksd l8 l23; do
+  case "$id" in
+    ks)  name=ks;     start=combinedG/ks/clean ;;
+    ksd) name=ks;     start=encodeI/ks/derivative ;;
+    l8)  name=lorenz; start=combinedG/3/clean ;;
+    l23) name=lorenz; start=combinedG/1/clean ;;
+  esac
+  args=("$start" --source "$source" --seeds 20261218 20261225)
+  for study in AO AP AQ AR AS AU; do
+    case "$study" in
+      AO) module=regression_eval ;;
+      AP) module=chart_guard ;;
+      AQ) module=chart_span ;;
+      AR) module=chart_cross ;;
+      AS) module=chart_tracks ;;
+      AU) module=chart_conditional ;;
+    esac
+    python "$module.py" "$name" "study$study/$id" "${args[@]}"
+    python "$module.py" "$name" "study$study/$id" "${args[@]}" --sample
+  done
+  python chart_boundary.py "$name" "studyAT/$id" "${args[@]}"
+  python chart_noise.py "$name" "studyAV/$id" "${args[@]}"
+  python chart_draws.py "$name" "studyAW/$id" "$start" --source "$source" --seeds 9101 9102 9103 9104
+done
+python regression_report.py
+python boundary_report.py
+python plot_regression.py
 ```
 
 ### 特征混合辅助项对照
