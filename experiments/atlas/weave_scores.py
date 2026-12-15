@@ -1,7 +1,8 @@
 """Equal-system comparison on the original test collections. No real series in the ten."""
+from fractions import Fraction
 from itertools import product
-from math import isfinite
-from statistics import mean,stdev
+from math import isfinite,sqrt
+from statistics import mean
 
 from report import HERE,rows
 from slope_gate_report import MODEL,check
@@ -12,6 +13,13 @@ from weave_fit import POLICIES
 MODES = ('soft','hard')
 SURFACES = ('circle','sphere','torus','mobius','klein','lorenz')
 FIELDS = ('ks','lo','fhn_stable','cylinder')
+
+
+def sample_sd(values):
+    # For 3-9 paired values, keep the variance exact until sqrt on all platforms.
+    x = [Fraction(v) for v in values]
+    center = sum(x)/len(x)
+    return sqrt(sum((v-center)**2 for v in x)/(len(x)-1))
 
 
 def endpoints(src,study):
@@ -40,8 +48,8 @@ def aggregate(label,mode,policy,old,rec,draw):
     v,w = float(old['v7_nrmse']),float(old['v7_w1'])
     a,b = 100*(1-mean(rec)/v),100*(1-mean(draw)/w)
     return dict(name=label,mode=mode,policy=policy,models=n,
-                nrmse=mean(rec),rec_sd=stdev(rec),rec_min=min(rec),rec_max=max(rec),
-                w1=mean(draw),w1_sd=stdev(draw),w1_min=min(draw),w1_max=max(draw),
+                nrmse=mean(rec),rec_sd=sample_sd(rec),rec_min=min(rec),rec_max=max(rec),
+                w1=mean(draw),w1_sd=sample_sd(draw),w1_min=min(draw),w1_max=max(draw),
                 v7_nrmse=v,v7_w1=w,rec_drop=a,w1_drop=b,mean_drop=(a+b)/2)
 
 

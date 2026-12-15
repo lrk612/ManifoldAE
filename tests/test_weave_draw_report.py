@@ -13,6 +13,11 @@ with patch.object(sys,'path',[str(ATLAS),*sys.path]):
 
 
 class TestWeaveDrawReport(unittest.TestCase):
+    def test_sample_sd_rounding(self):
+        # Variance 37/3. The two Python versions differ by one ULP in stdev.
+        self.assertEqual(report.sample_sd([1.,4.,8.]),3.5118845842842465)
+        self.assertEqual(report.sample_sd([0.,0.,0.]),0.)
+
     @classmethod
     def setUpClass(cls):
         cls.models,cls.noise = report.references()

@@ -3,13 +3,14 @@ from collections import Counter,defaultdict
 from hashlib import sha256
 from itertools import product
 from math import isclose,isfinite
-from statistics import mean,stdev
+from statistics import mean
 from struct import pack
 
 from report import HERE,rows
 from slope_draw_report import DRAWS,MODES
 from span_report import check
 from weave_fit import POLICIES
+from weave_scores import sample_sd
 
 
 META = ('stem','name','data_seed','seed','phase','trial','observations','k','weight')
@@ -96,8 +97,8 @@ def aggregate(info,mode,values,metric):
     y = [metric[d,mode] for d in DRAWS]
     delta = [a-b for a,b in zip(x,y)]
     check(mean(y)>0,('metric denominator',info['stem'],mode))
-    return dict(**info,mode=mode,repeats=len(x),w1=mean(x),w1_sd=stdev(x),
-                metric_w1=mean(y),delta=mean(delta),delta_sd=stdev(delta),relative=mean(delta)/mean(y),
+    return dict(**info,mode=mode,repeats=len(x),w1=mean(x),w1_sd=sample_sd(x),
+                metric_w1=mean(y),delta=mean(delta),delta_sd=sample_sd(delta),relative=mean(delta)/mean(y),
                 delta_min=min(delta),delta_max=max(delta),wins=sum(d<0 for d in delta))
 
 
