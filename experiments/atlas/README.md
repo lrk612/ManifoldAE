@@ -6588,6 +6588,16 @@ Lorenz 的 9 组固定 K8 扩散模型也沿用同一批门控。主查 241,827,
 - [同一区间](results/basin_intervals.csv) · [Lorenz 交点与接缝](results/basin_flow.csv) · [固定点对](results/basin_replay.csv) · [严重碰撞](results/basin_case.csv) · [网格检查](results/basin_geometry.csv) · [换图出域](results/basin_domains.csv)
 - [切向监督的重建](results/basin_tangent_reconstruction.csv) · [生成](results/basin_tangent_samples.csv) · [Lorenz](results/basin_tangent_flow.csv) · [网格](results/basin_tangent_geometry.csv) · [折叠求根](results/basin_tangent_fold.csv) · [尾部损失](results/basin_tail_fold.csv) · [反例短弧](results/basin_trace.csv)
 
+## 回代门控、坐标折叠和跨系统检验
+
+[实验报告与图表](ECHO.md) · [按系统等权的指标](results/echo_pooled.csv) · [真实时序](results/echo_series.csv)
+
+在 6 个流形和动力学系统与 4 个物理场上，PDE 保持 $K=2d$ 时，Soft 的重建与生成相对 v7 平均分别下降 73.39% 和 36.18%，Hard 下降 73.47% 和 36.15%。其中包含预训练、输入表征和分图流程的改动。固定网络只改门控，11 个真实时序系统的两种重建误差均下降，生成变化很小。
+
+Lorenz 新轨迹上，回代门控把换图失败从 142 / 11,094 降至 45 / 11,170。进一步扩大切向监督后，Klein 的主组没有再检出连续网络的坐标碰撞，但有一张图分成了两块。LO 的测试场仍没有可用专家。数值门槛和几何性质分开验收。
+
+![Lorenz 留出轨迹的换图与重叠](results/echo_handoffs.png)
+
 ## 运行设置
 
 每项实验用独立的标签保存到本目录的 out 下。PyTorch 模型文件、数据和逐批日志均留在运行目录。
