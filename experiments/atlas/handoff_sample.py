@@ -17,6 +17,7 @@ from step_eval import arguments,explicit
 def parser():
     p = settings(argparse.ArgumentParser(description=__doc__))
     p.add_argument('--fit',required=True)
+    p.add_argument('--fitted-only',action='store_true',help='Only generate with fitted decoders.')
     p.add_argument('--reference-fit',help='Use these weights for the original gate controls.')
     p.add_argument('--modes',nargs='+',default=MODES)
     return p
@@ -28,6 +29,8 @@ def run(cfg):
     dest.mkdir(exist_ok=False,parents=True)
     base,_,x,scale,ts,ds = inputs(cfg)
     bank = models(cfg,base,restore(cfg,base,cfg.parent))
+    if cfg.fitted_only:
+        bank = {tag:m for tag,m in bank.items() if tag.endswith('_fit')}
     for tag,m in bank.items():
         print(tag,explicit(m,x[:128],ts),flush=True)
     log = []

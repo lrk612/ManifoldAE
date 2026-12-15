@@ -31,6 +31,10 @@ class MaxRefined(Refined):
     def forward(self,h):
         s = self.parent(h)
         value = F.linear(h,self.weight,self.bias)
+        if hasattr(self,'gain'):
+            value = value*self.gain
+        if hasattr(self,'width'):
+            value = value*self.width(h)
         src = s.index_select(1,self.charts)
         stay = s.index_copy(1,self.charts,src-F.relu(value))
         return torch.cat([stay,src-F.relu(-value)],1)
@@ -79,8 +83,9 @@ def direction(h,delta,step,mode):
     return ratio(delta,gram)
 
 
-def ratio(delta,gram):
-    ridge = (.01*gram.diag().mean()).clamp_min(1.e-12)
+def ratio(delta,gram,*,ridge=None):
+    if ridge is None:
+        ridge = (.01*gram.diag().mean()).clamp_min(1.e-12)
     L = torch.linalg.cholesky(gram+ridge*torch.eye(len(gram),device=gram.device,dtype=gram.dtype))
     q = torch.linalg.solve_triangular(L,delta.T,upper=False).T
     w = torch.linalg.solve_triangular(L.T,leading(scatter(q))[:,None],upper=True)
@@ -95,8 +100,10 @@ def centered(h,roots,step):
     return ratio(delta,gram)
 
 
-def cut(h,roots,step,mode):
-    if mode in ('center','narrow'):
+def cut(h,roots,step,mode,*,axis=None):
+    if axis is not None:
+        a = axis
+    elif mode in ('center','narrow'):
         a = centered(h,roots,step)
     else:
         a = direction(h,roots[:,0]-roots[:,1],step,'contrast' if mode=='peak' else mode)

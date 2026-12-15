@@ -64,7 +64,7 @@ def seam_detail(net,data,unit,total):
 
 
 @torch.no_grad()
-def run(cfg):
+def run(cfg,inspect=None):
     dest = OUT/cfg.tag
     dest.mkdir(exist_ok=False,parents=True)
     base,_,x,scale,ts,ds = inputs(cfg)
@@ -85,8 +85,12 @@ def run(cfg):
         print(key,'crossings',[(r['tag'],r['after'],r['accepted']) for r in batch if not r['cutoff']],flush=True)
         graphs.extend(dict(split=key,**r) for r in graph_rows(bank,buf))
         data = subdivisions(buf[2],8)
+        if inspect is not None:
+            inspect(key,bank,buf,q,k,data,unit,dest)
         old = membership(bank['base'],buf[0],unit)
         for tag,net in bank.items():
+            if cfg.fitted_only and not tag.endswith('_fit') and tag!='base':
+                continue
             row, = scores(dict(normal=net),path,x,scale,ts)
             seam = contact(net,*data,unit)
             if row['switches']!=seam['switches']:

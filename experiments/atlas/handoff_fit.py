@@ -14,7 +14,7 @@ from corridor_eval import restore
 from coverage_probe import checkpoint
 from fiber_fit import Inverse,frozen
 from handoff_bank import samples,settings
-from handoff_split import MODES,PEAK,clone,mapping,split
+from handoff_split import MODES,PEAK,MaxRefined,clone,mapping,split
 from optimization import optimize
 from pact_decode import fit,training_ties
 from pact_loss import exclusion,protect
@@ -67,6 +67,8 @@ def bundle(cfg,base):
 def load(cfg,base,tag):
     mode = tag.split('_')[0]
     folder = getattr(cfg,'reference_fit',None) if mode in MODES else None
+    if mode=='center':
+        folder = getattr(cfg,'center_fit',None)
     raw = checkpoint(OUT/(folder or cfg.fit)/f'{tag}.pth')
     if (raw['start'],raw['models'],raw['parent'],raw['tag'])!=(cfg.start,cfg.models,cfg.parent,tag):
         raise ValueError('Incorrect source or parent.')
@@ -74,7 +76,12 @@ def load(cfg,base,tag):
     model = copy.deepcopy(base)
     if 'moe.gate.charts' in state:
         k,w,b = [state['moe.gate.'+a].to(cfg.device) for a in ('charts','weight','bias')]
-        model = clone(model,k,w,b,peak=mode in PEAK)
+        model = clone(model,k,w,b,peak=raw.get('peak',mode in PEAK))
+        if 'moe.gate.gain' in state:
+            model.moe.gate.register_buffer('gain',state['moe.gate.gain'].to(cfg.device))
+        if 'moe.gate.width.mean' in state:
+            from drift_width import Width
+            model.moe.gate.width = Width(w.size(1),len(k),mode=='constant').to(cfg.device)
     model.load_state_dict(state)
     return model.eval().requires_grad_(False)
 
@@ -105,7 +112,7 @@ def audit(base,model,x,mode):
     parent = mapping(model)
     restored = torch.zeros_like(old).scatter_add_(1,parent.expand(len(x),-1),s)
     gap = float((restored-old).abs().max())
-    if mode in PEAK:
+    if isinstance(model.moe.gate,MaxRefined):
         maxima = torch.full_like(ref,-torch.inf).scatter_reduce_(
             1,parent.expand_as(raw),raw,reduce='amax')
         torch.testing.assert_close(maxima,ref,rtol=0,atol=0)
@@ -115,7 +122,7 @@ def audit(base,model,x,mode):
                 changed_parent=int((parent[s.argmax(1)]!=old.argmax(1)).sum()))
 
 
-def run(cfg):
+def run(cfg,splitter=None):
     dest = OUT/cfg.tag
     dest.mkdir(exist_ok=False,parents=True)
     base,_,x,scale,ts,_ = inputs(cfg)
@@ -135,13 +142,18 @@ def run(cfg):
             cost = alternatives(origin,q.flatten(0,1),unit)[1].view(*q.shape[:3],-1)
             err = membership(origin,obs,unit)[1]
             model = route(parent,x,ts,h.float(),err.float(),feat.float(),cost.float(),cfg)
+        elif splitter is not None:
+            model,records = splitter(origin,h,ids,feat[:,:,0],r['k'],mode,data)
+            model.float()
+            planes.extend(records)
         else:
             model,records = split(origin,h,ids,feat[:,:,0],r['k'],mode)
             model.float()
             planes.extend(records)
         def save(tag):
             save_state(dest/f'{tag}.pth',dict(model=model.state_dict(),start=cfg.start,tag=tag,
-                       parent=cfg.parent,models=cfg.models,bank=cfg.bank,seed=cfg.seed,steps=cfg.steps))
+                       parent=cfg.parent,models=cfg.models,bank=cfg.bank,seed=cfg.seed,steps=cfg.steps,
+                       peak=isinstance(model.moe.gate,MaxRefined)))
         save(mode)
         start = copy.deepcopy(model)
         row = audit(parent,model,obs.float(),mode)
