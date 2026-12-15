@@ -6612,6 +6612,14 @@ Lorenz 上，固定切换位置后仍能观察到按点重训解码器引起的�
 
 ![Lorenz 同一专家内的坐标碰撞](results/slope_example.png)
 
+## 门控能否分开同码点
+
+[实验设置与结果](WEAVE.md) · [同一批区间上的碰撞](results/weave_union.csv) · [切换处的导数](results/weave_flow.csv) · [合成系统配对结果](results/weave_comparison.csv) · [真实时间序列](results/weave_series.csv)
+
+让门控在两位专家都能重建时继续区分小误差，Lorenz 的 18 对已知反例全部分开。独立轨迹上，共同候选域内超过距离阈值的同码对从 157 对降至 15 对，双有效重叠增加。候选域出现更多小分量，切换处的切向差也略有增大。固定的专家在部分稀疏区域没有一个达到重建要求。
+
+![Lorenz 同码点与切换的配对检查](results/weave_contacts.png)
+
 ## 运行设置
 
 每项实验用独立的标签保存到本目录的 out 下。PyTorch 模型文件、数据和逐批日志均留在运行目录。
