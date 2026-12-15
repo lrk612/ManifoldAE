@@ -29,7 +29,7 @@ class NoCover(ValueError):
     """Every proposed training cover failed a geometric check."""
 
 
-def train(name,cfg,*,data_seed=1,log_root=ROOT/'log',anchors=None):
+def train(name,cfg,*,data_seed=1,log_root=ROOT/'log',anchors=None,initial=None):
     dest = OUT/cfg.tag/f'{name}.pth'
     if dest.exists():
         return
@@ -67,9 +67,13 @@ def train(name,cfg,*,data_seed=1,log_root=ROOT/'log',anchors=None):
     scale = (x-x.mean(0)).square().sum(1).mean()
     net = MoE_BottleneckNet(64,intrinsic_dim=d,n_experts=k).to(cfg.device)
     base = net.autoencoder
-    base.load_state_dict(torch.load(log_root/name/'x64_z64'/f'seed{data_seed}'/'model.pth',
-                                    map_location='cpu',weights_only=True))
-    teacher = copy.deepcopy(base).requires_grad_(False)
+    if initial is None:
+        initial = torch.load(log_root/name/'x64_z64'/f'seed{data_seed}'/'model.pth',
+                             map_location='cpu',weights_only=True)
+    base.load_state_dict(initial)
+    # A clean probe must remove BOTH noisy losses, including decoder distillation.
+    endpoint = getattr(cfg,'endpoint_only',False)
+    teacher = None if endpoint else copy.deepcopy(base).requires_grad_(False)
     smooth(base,cfg.beta).requires_grad_(False)
     smooth(net.moe,cfg.local_beta)
     base.decoder.requires_grad_(True)
@@ -80,22 +84,29 @@ def train(name,cfg,*,data_seed=1,log_root=ROOT/'log',anchors=None):
     lr = [.002,.00025]
     options = [{'params':params,'lr':x.new_tensor(rate)} for params,rate in
                zip((net.moe.parameters(),base.decoder.parameters()),lr)]
-    opt = torch.optim.Adam(options,fused=True,capturable=x.is_cuda)
+    opt = torch.optim.Adam(options,fused=x.is_cuda,capturable=x.is_cuda)
     size = cfg.batch
+    pair_nn = getattr(cfg,'pair_nn',None)
+    if pair_nn is None:
+        pair_nn = cfg.nn
+    if not 1<=pair_nn<=cfg.nn:
+        raise ValueError('Pair neighborhoods must fit inside the graph neighborhood.')
     coeff = x.new_tensor([cfg.align,cfg.denoise,cfg.secant,cfg.feature])
 
     def step():
         opt.zero_grad(set_to_none=True)
         i = torch.randint(len(x),(size,),device=x.device)
-        j = nbr[i,torch.randint(cfg.nn,(size,),device=x.device)]
+        j = nbr[i,torch.randint(pair_nn,(size,),device=x.device)]
         ids = torch.cat((i,j))
-        t = ts+(.99-ts)*torch.rand((size,1),device=x.device)
-        xt = t*x[i]+(1-t)*torch.randn_like(x[i])
-        hidden = torch.cat((h[ids],base.encode(xt,t)))
+        hidden = h[ids]
+        if not endpoint:
+            t = ts+(.99-ts)*torch.rand((size,1),device=x.device)
+            xt = t*x[i]+(1-t)*torch.randn_like(x[i])
+            hidden = torch.cat((hidden,base.encode(xt,t)))
         f,coords = experts(net.moe,hidden)
         score = net.moe.gate(hidden)
         probs = score.softmax(1)
-        g,ng = probs.split([2*size,size])
+        g,ng = probs[:2*size],probs[2*size:]
         w = mask[ids]
         # Locality guides the gate. Actual assignments are inferred by the query-key network.
         route = -(score[:2*size].log_softmax(1)*goal[ids]).sum(1).mean()
@@ -110,9 +121,11 @@ def train(name,cfg,*,data_seed=1,log_root=ROOT/'log',anchors=None):
         soft = (y[:2*size]*g[...,None]).sum(1)
         mix = (soft-x[ids]).square().sum(-1).mean()/scale
         # Keep noisy predictions close to the Phase 1 conditional mean.
-        teacher_y = teacher(xt,t)
-        noisy = ((y[2*size:]-teacher_y[:,None]).square().sum(-1)*ng).sum(1).mean()/scale
-        shared = (base.decode(hidden[2*size:])-teacher_y).square().sum(-1).mean()/scale
+        noisy = shared = clean.new_zeros(())
+        if not endpoint:
+            teacher_y = teacher(xt,t)
+            noisy = ((y[2*size:]-teacher_y[:,None]).square().sum(-1)*ng).sum(1).mean()/scale
+            shared = (base.decode(hidden[2*size:])-teacher_y).square().sum(-1).mean()/scale
         loss = (clean+.5*mix+cfg.route*route+coeff[0]*align+coeff[1]*noisy+
                 coeff[2]*secant+coeff[3]*feature+.25*shared)
         loss.backward()
@@ -148,6 +161,8 @@ def arguments(argv=None):
     parser.add_argument('--align',type=float,default=.05)
     parser.add_argument('--feature',type=float,default=.1)
     parser.add_argument('--denoise',type=float,default=.2)
+    parser.add_argument('--endpoint-only',action='store_true',
+                        help='Use only clean features in the shared and expert objectives')
     parser.add_argument('--secant',type=float,default=.01)
     parser.add_argument('--route',type=float,default=.02)
     parser.add_argument('--spread',type=float,default=1.)

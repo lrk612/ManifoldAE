@@ -1,0 +1,11 @@
+name,data_seed,k,small,large,shared,stress_40,stress_120
+circle,1,40,0,,,,
+circle,31,40,0,,,,
+sphere,1,40,0,,,,
+sphere,31,40,0,,,,
+torus,1,40,0,,,,
+torus,31,40,0,,,,
+mobius,1,40,208,162,146,,
+mobius,31,40,208,162,146,,
+klein,1,40,0,,,,
+klein,31,120,53,0,0,0.09900296089869416,0.06102570701560248

@@ -42,7 +42,8 @@ def _mesh(name, n):
     """Fibonacci sphere, closed circle, or n-by-n triangulated parameter grid."""
     if name not in SYSTEMS or n < 4:
         raise ValueError('Expected a known manifold and n >= 4')
-    i = np.arange(n if name == 'circle' else n*n)
+    # Packed edge indices exceed signed int32 at the 256 x 256 audit grid.
+    i = np.arange(n if name == 'circle' else n*n, dtype=np.int64)
     if name == 'circle':
         t = (i+.5)*2*np.pi/n
         x = np.c_[np.cos(t), np.sin(t)]
