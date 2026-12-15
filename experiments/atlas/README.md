@@ -6604,6 +6604,14 @@ Klein、Lorenz 分别比较只改坐标、只训练专家解码器和两项同�
 
 [消融与反例](SPAN.md) · [Klein 几何](results/span_inverse_geometry.csv) · [Lorenz 迁移](results/span_ablation.csv) · [物理场](results/span_field.csv)
 
+## 逆映射、换图导数与同图碰撞
+
+[实验设置与反例](SLOPE.md) · [换图检查](results/slope_flow.csv) · [替代专家](results/slope_examples.csv) · [门控校准](results/slope_gate.csv) · [偏置敏感性](results/slope_bias.csv)
+
+Lorenz 上，固定切换位置后仍能观察到按点重训解码器引起的切向偏差。保持局部割线可以减轻偏差。独立轨迹上仍存在两端重建都合格、同一专家给出相同坐标的反例。只按预测误差选专家能分开这批反例，但会使 Klein 的分区碎片化。扩散训练对观测子空间外偏置的换图稳定性有可重复改善。
+
+![Lorenz 同一专家内的坐标碰撞](results/slope_example.png)
+
 ## 运行设置
 
 每项实验用独立的标签保存到本目录的 out 下。PyTorch 模型文件、数据和逐批日志均留在运行目录。
