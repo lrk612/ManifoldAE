@@ -32,8 +32,11 @@ def dispatch(chart,h,t,y,w):
 
 
 class Scheduled(SplitDenoiser):
-    def __init__(self,early,late,w):
+    def __init__(self,early,late,w,alpha=1.):
         super().__init__(early,late)
+        if not 0<alpha<=1:
+            raise ValueError('Invalid trained gate scale')
+        self.alpha = float(alpha)
         self.register_buffer('weight',w)
 
     def forward(self,x,t,hard=False):
@@ -41,7 +44,7 @@ class Scheduled(SplitDenoiser):
         h = net.autoencoder.encode(x,t)
         features = torch.stack([a(h)[0] for a in net.moe.experts],1)
         y = net.autoencoder.decode(features.flatten(0,1)).view_as(features)
-        s = dispatch(net,h,t,y,self.weight)
+        s = self.alpha*dispatch(net,h,t,y,self.weight)
         if hard:
             g = torch.nn.functional.one_hot(s.argmax(1),s.size(1)).to(s)
         else:
@@ -49,7 +52,7 @@ class Scheduled(SplitDenoiser):
         return (g[:,:,None]*y).sum(1),g[:,:,None]
 
 
-def calibrate(ds,start,clean,ck,w,seed,device):
+def calibrate(ds,start,clean,ck,w,seed,device,alpha=1.):
     early = smooth(BottleneckNet(64),18.).to(device)
     early.load_state_dict(ck['model'])
     if ck['meta']['observations']!=digest(ds.high):
@@ -62,9 +65,9 @@ def calibrate(ds,start,clean,ck,w,seed,device):
     late = deepcopy(clean)
     late.autoencoder = noise.Corrected(late,noise.NoiseEncoder(64).to(device))
     late.switch_time = clock
-    net = Scheduled(early,late,w).eval().requires_grad_(False)
+    net = Scheduled(early,late,w,alpha).eval().requires_grad_(False)
     def routing(h,t,y,g):
-        return timed_weights(dispatch(clean,h,t,y,w),t)
+        return timed_weights(net.alpha*dispatch(clean,h,t,y,w),t)
     with torch.enable_grad():
         refit(net,clean,x,seed,routing=routing)
     check_endpoint(net,clean,x)
@@ -88,7 +91,7 @@ def verify(net,x):
                          for p in y.unbind(1)],1)
         p = ((((u-h[:,None])@net.weight).norm(dim=-1)-.025).relu()/.0125).square()
         v = max(0.,((1.-time)/time)**2-(1./99)**2) if time<.99 else 0.
-        s = prior-p/(1.+p*(v/.025**2))
+        s = net.alpha*(prior-p/(1.+p*(v/.025**2)))
         for kind,hard in [('soft',False),('hard',True)]:
             out,actual = phase2.sampling_prediction(net,x*t,t,net.switch_time,hard)
             g = torch.nn.functional.one_hot(s.argmax(1),s.size(1)).to(s) if hard else timed_weights(s,t)

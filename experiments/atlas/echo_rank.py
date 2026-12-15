@@ -30,7 +30,7 @@ def votes(x,basis,score):
     return torch.from_numpy(np.sign(opinion)*keep)
 
 
-def train_head(design,tangents,head,sign,level):
+def train_head(design,tangents,head,sign,level,*,rms=False):
     """Penalize the weakest signed derivatives and retain original learned coordinates."""
     original = head.weight.detach().T
     def evaluate(w):
@@ -71,7 +71,18 @@ def train_head(design,tangents,head,sign,level):
             opt.step(loss)
         count += 1
     # Trust region in whitened coordinates, including for inconsistent votes.
-    factor = float(.01/delta.detach().norm().clamp_min(.01))
+    budget = delta.detach().norm()
+    audit = {}
+    if rms:
+        # Keep the original ridge objective. Only the final trust-region test
+        # uses the actual centered codes instead of a regularized upper bound.
+        raw = transform@delta.detach()
+        raw_score = evaluate(original+raw)
+        drift0 = (features@raw).square().sum(1).mean().sqrt()/radius
+        audit = dict(proxy_norm=float(budget),raw_drift=float(drift0),
+                     raw_min=float(raw_score.min()),raw_remaining=int((raw_score<0).sum()))
+        budget = drift0
+    factor = float(.01/budget.clamp_min(.01))
     change = transform@(delta.detach()*factor)
     with torch.no_grad():
         if count:
@@ -83,7 +94,7 @@ def train_head(design,tangents,head,sign,level):
         drift = (features@change).square().sum(1).mean().sqrt()/radius
     return dict(rounds=count,calls=calls,factor=factor,weak=int((start<.045).sum()),active=int(active.sum()),
                 before=float(start.min()),after=float(end.min()),negative=int((start<0).sum()),
-                remaining=int((end<0).sum()),drift=float(drift))
+                remaining=int((end<0).sum()),drift=float(drift),**audit)
 
 
 def probes(x,d):
@@ -112,7 +123,7 @@ def representation(net,points,dirs):
 
 
 @torch.no_grad()
-def train(net,x,control=False,refine=None):
+def train(net,x,control=False,refine=None,*,rms=False):
     d = net.moe.experts[0].encoder[-1].out_features
     p,b = probes(x.numpy(),d)
     h,dh,gap = representation(net,torch.from_numpy(p),torch.from_numpy(b))
@@ -149,6 +160,6 @@ def train(net,x,control=False,refine=None):
                 extra,labels = refine(net,k,ids[take],orient[take])
                 record.update(focused=len(take),added=len(extra))
                 t,targets = torch.cat([t,extra]),torch.cat([targets,labels])
-        stats = train_head(act(pre[owners,0]),t,head,targets,level)
+        stats = train_head(act(pre[owners,0]),t,head,targets,level,rms=rms)
         record.update(level=float(level),**stats)
     return records

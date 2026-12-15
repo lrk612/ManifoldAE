@@ -6598,6 +6598,12 @@ Lorenz 新轨迹上，回代门控把换图失败从 142 / 11,094 降至 45 / 11
 
 ![Lorenz 留出轨迹的换图与重叠](results/echo_handoffs.png)
 
+## 修正坐标后重学逆映射
+
+Klein、Lorenz 分别比较只改坐标、只训练专家解码器和两项同时做。另在四个物理场中分开检查候选带宽度与解码能力，使用真实动力学加密 Lorenz 和 Cylinder 的切换区间。
+
+[消融与反例](SPAN.md) · [Klein 几何](results/span_inverse_geometry.csv) · [Lorenz 迁移](results/span_ablation.csv) · [物理场](results/span_field.csv)
+
 ## 运行设置
 
 每项实验用独立的标签保存到本目录的 out 下。PyTorch 模型文件、数据和逐批日志均留在运行目录。

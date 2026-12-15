@@ -102,7 +102,7 @@ def score(name,mode,seed,raw,x,seq,factor,proj,net,w,gen):
     h = base.encode(.99*(seq@proj*c),t)
     feat = torch.stack([expert(h)[0] for expert in net.moe.experts],1)
     y = base.decode(feat.flatten(0,1)).unflatten(0,feat.shape[:2])
-    s = dispatch(net,h,t,y,w)
+    s = dispatch(net,h,t,y,w)*getattr(gen,'alpha',1.)
     full = (y@proj.T)/c
     owner = s.argmax(-1)
     row = switches(full,owner,seq,factor)
