@@ -63,7 +63,7 @@ def retention(net,bank,index,scale):
     return ((y-target).square().sum(2)*w).sum(1).mean()/scale
 
 
-def fit(net,x,seed,arm,adapter=None,clock=None,steps=3000,batch=128):
+def fit(net,x,seed,arm,adapter=None,clock=None,steps=3000,batch=128,*,extra=None):
     use_s,use_t,use_a = constraints(arm)
     net.requires_grad_(False)
     h = feature(net,x)
@@ -79,6 +79,7 @@ def fit(net,x,seed,arm,adapter=None,clock=None,steps=3000,batch=128):
     eye = torch.eye(d,device=x.device,dtype=x.dtype)*.008
     delta = torch.cat([x.new_zeros(1,d),eye,-eye])
     bank = replay(net,x,len(idx),seed,adapter,clock) if use_a else None
+    guard = extra(net,x,h,idx,k,scale,seed) if extra else None
     layers,rates = [dec,[base.decoder],enc],[.00015,.00004,.00004]
     groups = [dict(params=[p for m in modules for p in m.requires_grad_(True).parameters()],
                    lr=x.new_tensor(lr)) for modules,lr in zip(layers,rates)]
@@ -106,11 +107,17 @@ def fit(net,x,seed,arm,adapter=None,clock=None,steps=3000,batch=128):
             p,t = transfer_loss(net,z[batch::2,0],u,owner[q[:,1]],delta,scale)
         a_loss = retention(net,bank,a,scale) if use_a else zero
         loss = clean+.5*border+.01*s+.2*p+.0025*t+a_loss
+        if guard is not None:
+            extra_loss = guard.loss(net,h,a)
+            loss = loss+extra_loss
         loss.backward()
         opt.step()
-        return torch.stack((clean,border,s,p,t,a_loss)).detach()
+        return torch.stack((clean,border,s,p,t,a_loss,extra_loss if guard else zero)).detach()
 
-    optimize(step,opt,rates,steps,arm,floor=.01)
+    def update(s):
+        if hasattr(guard,'refresh') and round(s*steps)%500==0:
+            guard.refresh(s)
+    optimize(step,opt,rates,steps,arm,floor=.01,anneal=update if guard else None)
     net.requires_grad_(False)
     if not torch.equal(net.moe.gate(feature(net,x)),scores):
         raise ValueError('Partition changed')

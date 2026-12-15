@@ -80,14 +80,17 @@ def intersections(net,k,h,tracks,ids,unit):
 
 class Lorenz:
     """Use the same ten initial states, then restart each candidate interval locally."""
-    def __init__(self,ds,tracks):
+    def __init__(self,ds,tracks,test_seed=None):
         from scipy.integrate import solve_ivp
         from flow_witness import rhs
         self.solve = solve_ivp
         self.rhs = rhs
         self.stats = train_stats(ds)
         self.pr = torch.as_tensor(ds.projection_matrix).double()
-        self.paths = [integrate(a) for a in starts(20261207,26)[16:]]
+        if test_seed==20261207:
+            raise ValueError('Independent initial states cannot reuse the training seed')
+        initial = starts(20261207,26)[16:] if test_seed is None else starts(test_seed,10)
+        self.paths = [integrate(a) for a in initial]
         self.length = tracks.size(1)
         values = (np.stack([p.y.T for p in self.paths])-self.stats[0])/self.stats[1]
         projected = torch.from_numpy(values)@self.pr.T

@@ -70,7 +70,7 @@ def check_endpoint(net,clean,x):
 
 
 @torch.no_grad()
-def run(tag,source,name,seed,arm,device,recalibrate=False):
+def run(tag,source,name,seed,arm,device,recalibrate=False,split=False):
     from join_train import network
     folder = OUT/tag
     folder.mkdir(parents=True,exist_ok=True)
@@ -82,7 +82,18 @@ def run(tag,source,name,seed,arm,device,recalibrate=False):
     paired = reference(name,seed)
     ds,x,truth,*_ = prepare(name,1)
     net,_ = changed_model(name,seed,'abilityFit','set')
-    clean = network(source,name,seed,arm,device='cpu').eval().requires_grad_(False)
+    extra = 0
+    if split:
+        from copy import deepcopy
+        from sector_split import load_model
+        if name!='lorenz':
+            raise ValueError('Unexpected split system')
+        clean = load_model(source,seed,arm)
+        extra = (sum(p.numel() for p in clean.moe.parameters())
+                 -sum(p.numel() for p in net.atlas.moe.parameters()))
+        net.atlas.moe = deepcopy(clean.moe)
+    else:
+        clean = network(source,name,seed,arm,device='cpu').eval().requires_grad_(False)
     install(net,clean)
     count = sum(p.numel() for p in net.parameters())
     draws = {}
@@ -91,7 +102,7 @@ def run(tag,source,name,seed,arm,device,recalibrate=False):
         for mode in ('soft','hard'):
             ref = paired[draw,mode]
             if (ref['initial']!=digest(draws[draw]) or int(ref['n'])!=SAMPLES or int(ref['steps'])!=100
-                or float(ref['switch'])!=net.switch_time or int(ref['parameters'])!=count):
+                or float(ref['switch'])!=net.switch_time or int(ref['parameters'])+extra!=count):
                 raise ValueError((name,seed,arm,draw,mode,'generation protocol mismatch'))
 
     net.to(device).eval().requires_grad_(False)
@@ -136,5 +147,6 @@ if __name__=='__main__':
     p.add_argument('--arm',required=True)
     p.add_argument('--device',default='cuda')
     p.add_argument('--recalibrate',action='store_true')
+    p.add_argument('--split',action='store_true')
     torch.set_num_threads(1)
     run(**vars(p.parse_args()))

@@ -88,7 +88,7 @@ def seams(clean,sequence,factor,seed,arm,start):
 
 
 @torch.no_grad()
-def evaluate(tag,source,seed,mode,data,device,extra=None):
+def evaluate(tag,source,seed,mode,data,device,extra=None,*,suite=None):
     from join_ks import arms,dataset,models
     prefix = OUT/tag/f'ks_{mode}_{seed}'
     flow_path = prefix.with_name(prefix.name+'_flow.csv')
@@ -99,10 +99,14 @@ def evaluate(tag,source,seed,mode,data,device,extra=None):
     expected = ['v7'] if mode=='v7' else list(arms(mode))
     if extra:
         expected = ['start','difference']+(['calibrated'] if mode=='diffusion' else [])
+    if suite is None:
+        experiments = models(source,data,seed,mode,device,extra=extra)
+    else:
+        expected,experiments = suite
     raw = dataset(data)
     records,samples = [],[]
     start = None
-    for arm,clean,net,clock,center,scale in models(source,data,seed,mode,device,extra=extra):
+    for arm,clean,net,clock,center,scale in experiments:
         if arm!=expected[len(records)] or (net is None)!=(mode=='clean'):
             raise ValueError((mode,arm,'unexpected evaluation arm'))
         center,scale = center.to(device),scale.to(device)
