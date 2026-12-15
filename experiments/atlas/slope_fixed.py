@@ -29,7 +29,8 @@ def archive(folder,meta,parents,radius):
 
 
 def column(events,key,dtype=torch.double):
-    return torch.tensor([float(r[key]) for r in events],dtype=dtype)
+    parse = int if dtype==torch.long else float
+    return torch.tensor([parse(r[key]) for r in events],dtype=dtype)
 
 
 def replay(net,x,direction,pair,radius):

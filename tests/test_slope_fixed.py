@@ -40,6 +40,13 @@ class TestSlopeFixed(unittest.TestCase):
         self.values = {k:fixed.replay(net,self.x,self.v,self.pairs,1.)
                        for k,net in [('base',self.base),('anchor',self.new)]}
 
+    def test_root_index_is_not_a_fractional_frame(self):
+        raw = [dict(path='2',frame='17.25'),dict(path='0',frame='0.75')]
+        self.assertEqual(fixed.column(raw,'path',torch.long).tolist(),[2,0])
+        self.assertEqual(fixed.column(raw,'frame').tolist(),[17.25,.75])
+        with self.assertRaises(ValueError):
+            fixed.column(raw,'frame',torch.long)
+
     def test_jvp_and_strata(self):
         summary,cases = fixed.summarize(self.events,self.active,self.values)
         group = {r['sides']:r for r in summary if r['update']=='anchor'}
