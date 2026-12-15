@@ -163,7 +163,7 @@ def run(tag,source,seed,test_seed=None,clean=False):
 
 
 @torch.no_grad()
-def audit(dest,seed,models,ds,x,test_seed,partition=None):
+def audit(dest,seed,models,ds,x,test_seed,partition=None,*,baseline='difference'):
     paths = [dest/f'lorenz_{seed}_{part}.csv' for part in ('split','charts')]
     if partition is not None:
         paths.append(dest/f'lorenz_{seed}_seams.csv')
@@ -177,12 +177,12 @@ def audit(dest,seed,models,ds,x,test_seed,partition=None):
     records,charts,seams = [],[],[]
     old_edges = None
     for arm,network in models:
-        if (old_edges is None)!=(arm=='difference'):
+        if (old_edges is None)!=(arm==baseline):
             raise ValueError('Start with one unsplit reference')
         net = network.cpu().double().eval()
         h,scores,err,soft = readout(net,pts,1/radius)
         parent = getattr(net.moe.gate,'parents',torch.arange(scores.size(1)))
-        if arm=='difference':
+        if arm==baseline:
             base = scores
         delta = check_gate(base,scores,parent)
         owner = scores.argmax(1)
@@ -227,7 +227,7 @@ def audit(dest,seed,models,ds,x,test_seed,partition=None):
             charts.append(dict(seed=seed,arm=arm,expert=k,parent=p,points=int(domain.sum()),
                                components=nc,largest=largest,owners=int((owner==k).sum()),
                                owner_components=na,owner_largest=main,**stats))
-        if arm=='difference':
+        if arm==baseline:
             reference = current
             original,owners,forced = physical(net,oracle,reference,1/radius)
         row.update(paired(net,tracks,1/radius,parent,current,reference))

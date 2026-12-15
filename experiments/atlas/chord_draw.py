@@ -105,8 +105,16 @@ def run(tag,root,data_seed,seed,arm,device):
     else:
         clean = model(*key,'quarter' if arm=='timed' else arm,device)
     net = calibrated(ds,global_ck(*key),initial(*key,device),clean,data_seed,seed,device,arm=='timed')
+    rows = sample_rows(ds,net,data_seed,seed,arm,device,timed=arm=='timed')
+    dest.parent.mkdir(parents=True,exist_ok=True)
+    table(dest,rows)
+
+
+@torch.no_grad()
+def sample_rows(ds,net,data_seed,seed,arm,device,*,timed):
+    """Verify dispatch and score the same three paired draws for a calibrated net."""
     x = ds.high[:256].to(device)
-    check = verify_timed if arm=='timed' else verify_soft
+    check = verify_timed if timed else verify_soft
     common = dict(name='lorenz',data_seed=data_seed,seed=seed,arm=arm,n=SAMPLES,steps=100,
                   switch=net.switch_time,parameters=sum(p.numel() for p in net.parameters()),
                   recalibrated=1,soft_delta=check(net,x),hard_delta=verify_hard(net,x))
@@ -122,9 +130,7 @@ def run(tag,root,data_seed,seed,arm,device):
                     raise FloatingPointError((data_seed,seed,arm,draw,mode))
                 score = pool.submit(wasserstein_distance,ds.low.numpy(),ds.project_down(out.cpu().numpy()))
                 jobs.append((dict(**common,draw=draw,mode=mode,initial=digest(z)),score))
-        rows = [dict(**meta,w1=score.result()) for meta,score in jobs]
-    dest.parent.mkdir(parents=True,exist_ok=True)
-    table(dest,rows)
+        return [dict(**meta,w1=score.result()) for meta,score in jobs]
 
 
 if __name__=='__main__':
