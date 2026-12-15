@@ -87,9 +87,10 @@ class Lorenz:
         self.rhs = rhs
         self.stats = train_stats(ds)
         self.pr = torch.as_tensor(ds.projection_matrix).double()
-        if test_seed==20261207:
+        training = getattr(ds,'train_seed',20261207)
+        if test_seed==training:
             raise ValueError('Independent initial states cannot reuse the training seed')
-        initial = starts(20261207,26)[16:] if test_seed is None else starts(test_seed,10)
+        initial = starts(training,26)[16:] if test_seed is None else starts(test_seed,10)
         self.paths = [integrate(a) for a in initial]
         self.length = tracks.size(1)
         values = (np.stack([p.y.T for p in self.paths])-self.stats[0])/self.stats[1]

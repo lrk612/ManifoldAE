@@ -52,14 +52,16 @@ def expand(net,selected):
     moe.gate = BranchGate(moe.gate,k,selected).to(next(net.parameters()))
 
 
-def conflicts(x,y,scale):
-    # At least one endpoint must have error > .05 R on every selected pair.
+def conflicts(x,y,scale,retained=0.):
+    # At least one endpoint has error above .05 (1-retained) R.
+    if not 0<=retained<1:
+        raise ValueError(retained)
     q,_,c = matrices(x,y)
-    return torch.triu((q>.01*scale)&(q+c<=0),diagonal=1).nonzero().T
+    return torch.triu((q>.01*scale)&(q+c<=retained*q),diagonal=1).nonzero().T
 
 
 @torch.no_grad()
-def targets(net,x):
+def targets(net,x,*,fallback=0.):
     h = feature(net,x)
     logits = net.moe.gate(h)
     mask = logits>logits.amax(1,keepdim=True)-.5
@@ -70,7 +72,11 @@ def targets(net,x):
         p = x[idx]
         y = net.autoencoder.decode(expert(h[idx])[0])
         a,b = conflicts(p,y,scale)
-        records.append(dict(expert=j,points=len(idx),conflicts=len(a)))
+        row = dict(expert=j,points=len(idx),conflicts=len(a))
+        records.append(row)
+        if fallback and not len(a):
+            a,b = conflicts(p,y,scale,fallback)
+            row['extra'] = len(a)
         if not len(a):
             continue
         def axis(t):

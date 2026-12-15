@@ -12,6 +12,7 @@ from join_train import fit
 from pilot import OUT,save_state
 from report import table
 from sector_train import build,DOMAIN,ARMS
+from chord_train import AIM,PENALTIES,regularizer
 
 
 def run(tag,data,seed,mode,device,arms):
@@ -26,7 +27,10 @@ def run(tag,data,seed,mode,device,arms):
         clean = deepcopy(start)
         guard = []
         objective = 'joint' if arm in DOMAIN else 'difference'
-        info = fit(clean,x,seed,objective,extra=build(arm,guard))
+        if arm in PENALTIES+AIM:
+            info = fit(clean,x,seed,objective,edge_loss=regularizer(arm))
+        else:
+            info = fit(clean,x,seed,objective,extra=build(arm,guard))
         if arm in DOMAIN:
             g = guard[0]
             info.update(observed=g.observed,rim=g.rim,fallback=g.fallback)
@@ -36,7 +40,7 @@ def run(tag,data,seed,mode,device,arms):
         if net is not None:
             install(net,clean)
         runs.append((arm,clean,net,clock,center,scale))
-        if net is not None and arm in ('signed','rim'):
+        if net is not None and arm in ('signed','rim',*PENALTIES,*AIM):
             tuned = deepcopy(net)
             refit(tuned,clean,x,seed)
             save_state(folder/f'{arm}_adapter.pth',dict(adapter=tuned.atlas.autoencoder.adapter.state_dict()))
@@ -56,7 +60,7 @@ if __name__=='__main__':
     p.add_argument('--data',type=Path,required=True)
     p.add_argument('--seed',type=int,required=True)
     p.add_argument('--mode',choices=('clean','diffusion'),required=True)
-    p.add_argument('--arms',nargs='+',choices=ARMS,required=True)
+    p.add_argument('--arms',nargs='+',choices=ARMS+PENALTIES+AIM,required=True)
     p.add_argument('--device',default='cuda')
     torch.set_num_threads(1)
     run(**vars(p.parse_args()))

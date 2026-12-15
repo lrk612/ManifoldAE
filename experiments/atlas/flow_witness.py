@@ -30,7 +30,7 @@ def starts(seed,n):
 
 
 def train_stats(ds):
-    raw = np.stack([integrate(a).y.T for a in starts(20261207,26)[:16]])
+    raw = np.stack([integrate(a).y.T for a in starts(getattr(ds,'train_seed',20261207),26)[:16]])
     center,scale = raw.mean((0,1)),raw.std((0,1))
     np.testing.assert_allclose((raw-center)/scale,ds.trajectories,atol=1.e-6)
     return center,scale

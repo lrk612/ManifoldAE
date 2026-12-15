@@ -157,20 +157,29 @@ def resolution(scores,errors,parent,owners,forced):
 @torch.no_grad()
 def run(tag,source,seed,test_seed=None,clean=False):
     from sector_split import load_model
-    dest = OUT/tag
+    ds,x,*_ = prepare('lorenz',1)
+    models = ((arm,load_model(source,seed,arm,clean=clean)) for arm in ARMS)
+    audit(OUT/tag,seed,models,ds,x,test_seed)
+
+
+@torch.no_grad()
+def audit(dest,seed,models,ds,x,test_seed,partition=None):
     paths = [dest/f'lorenz_{seed}_{part}.csv' for part in ('split','charts')]
+    if partition is not None:
+        paths.append(dest/f'lorenz_{seed}_seams.csv')
     if any(p.exists() for p in paths):
         raise FileExistsError(paths)
-    ds,x,*_ = prepare('lorenz',1)
     radius = float((x-x.mean(0)).square().sum(1).mean().sqrt())
     tracks = heldout(ds,test_seed).double()
     oracle = Lorenz(ds,tracks,test_seed)
     pts = tracks.flatten(0,1)
     adj = graph(pts)
-    records,charts = [],[]
+    records,charts,seams = [],[],[]
     old_edges = None
-    for arm in ARMS:
-        net = load_model(source,seed,arm,clean=clean).cpu().double().eval()
+    for arm,network in models:
+        if (old_edges is None)!=(arm=='difference'):
+            raise ValueError('Start with one unsplit reference')
+        net = network.cpu().double().eval()
         h,scores,err,soft = readout(net,pts,1/radius)
         parent = getattr(net.moe.gate,'parents',torch.arange(scores.size(1)))
         if arm=='difference':
@@ -184,6 +193,13 @@ def run(tag,source,seed,test_seed=None,clean=False):
                 if r['policy']=='hermite']
         tie.pop('tag')
         row = summarize(seed,arm,tracks,summary,edges,tie,edges)
+        if partition is not None:
+            groups = partition(net,tracks,radius,edges)
+            all_edges, = [r for r in groups if r['group']==r['domain']=='all']
+            for field in ('switches','fail','valid','tie_fail','across_bad'):
+                if all_edges[field]!=row[field]:
+                    raise ValueError((arm,field))
+            seams.extend(dict(seed=seed,arm=arm,**r) for r in groups)
         for key in ('rescued','damaged','persistent'):
             row.pop(key)
         parent_edges,counts = edge_counts(edges,parent,old_edges)
@@ -225,6 +241,8 @@ def run(tag,source,seed,test_seed=None,clean=False):
     dest.mkdir(exist_ok=True,parents=True)
     table(paths[0],records)
     table(paths[1],charts)
+    if partition is not None:
+        table(paths[2],seams)
 
 
 if __name__=='__main__':

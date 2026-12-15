@@ -63,7 +63,8 @@ def retention(net,bank,index,scale):
     return ((y-target).square().sum(2)*w).sum(1).mean()/scale
 
 
-def fit(net,x,seed,arm,adapter=None,clock=None,steps=3000,batch=128,*,extra=None):
+def fit(net,x,seed,arm,adapter=None,clock=None,steps=3000,batch=128,*,extra=None,edge_loss=None,
+        tail_loss=None):
     use_s,use_t,use_a = constraints(arm)
     net.requires_grad_(False)
     h = feature(net,x)
@@ -80,6 +81,7 @@ def fit(net,x,seed,arm,adapter=None,clock=None,steps=3000,batch=128,*,extra=None
     delta = torch.cat([x.new_zeros(1,d),eye,-eye])
     bank = replay(net,x,len(idx),seed,adapter,clock) if use_a else None
     guard = extra(net,x,h,idx,k,scale,seed) if extra else None
+    penalty = edge_loss(net,x,edges,scale) if edge_loss else None
     layers,rates = [dec,[base.decoder],enc],[.00015,.00004,.00004]
     groups = [dict(params=[p for m in modules for p in m.requires_grad_(True).parameters()],
                    lr=x.new_tensor(lr)) for modules,lr in zip(layers,rates)]
@@ -89,7 +91,8 @@ def fit(net,x,seed,arm,adapter=None,clock=None,steps=3000,batch=128,*,extra=None
     def step():
         opt.zero_grad(set_to_none=True)
         a = torch.randint(len(idx),(batch,),device=x.device)
-        ij = edges[torch.randint(len(edges),(batch//4,),device=x.device)]
+        choice = torch.randint(len(edges),(batch//4,),device=x.device)
+        ij = edges[choice]
         q,u = assignments(ij,owner,True)
         pts = torch.cat((idx[a],q.flatten()))
         branch = torch.cat((k[a],u.repeat_interleave(2)))
@@ -107,6 +110,10 @@ def fit(net,x,seed,arm,adapter=None,clock=None,steps=3000,batch=128,*,extra=None
             p,t = transfer_loss(net,z[batch::2,0],u,owner[q[:,1]],delta,scale)
         a_loss = retention(net,bank,a,scale) if use_a else zero
         loss = clean+.5*border+.01*s+.2*p+.0025*t+a_loss
+        if penalty is not None:
+            loss = loss+penalty(choice,u,s)
+        if tail_loss is not None:
+            loss = loss+tail_loss(err,batch)
         if guard is not None:
             extra_loss = guard.loss(net,h,a)
             loss = loss+extra_loss

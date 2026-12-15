@@ -16,11 +16,12 @@ from manifolds.run import EVAL_SEED, SAMPLES
 def heldout(ds,seed=None):
     # Reproduce the training normalization. The first 16 trajectories are
     # checked against the original generator, then excluded from evaluation.
-    rng = np.random.default_rng(20261207)
+    train_seed = getattr(ds,'train_seed',20261207)
+    rng = np.random.default_rng(train_seed)
     initial = rng.uniform([-16,-16,12],[16,16,40],size=(26,3))
     # Only replace evaluation starts. Normalization and projection stay fixed.
     if seed is not None:
-        if seed==20261207:
+        if seed==train_seed:
             raise ValueError('The training seed cannot supply independent test starts.')
         initial[16:] = np.random.default_rng(seed).uniform([-16,-16,12],[16,16,40],size=(10,3))
     times = 20.+.01*np.arange(2000)

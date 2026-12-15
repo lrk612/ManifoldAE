@@ -50,12 +50,15 @@ def verify_hard(net,x):
     return delta
 
 
-def refit(net,clean,x,seed):
+def refit(net,clean,x,seed,*,routing=None):
     # Fresh initialization and the same loss, batch size and updates as noise.run.
     torch.manual_seed(seed)
     adapter = noise.NoiseEncoder(x.size(1)).to(x.device)
     cfg = SimpleNamespace(batch=256,steps=5000,sample_target=False)
-    noise.fit(clean,adapter,x,net.switch_time,cfg)
+    if routing is None:
+        noise.fit(clean,adapter,x,net.switch_time,cfg)
+    else:
+        noise.fit(clean,adapter,x,net.switch_time,cfg,routing=routing)
     net.atlas.autoencoder.adapter.load_state_dict(adapter.state_dict())
 
 
