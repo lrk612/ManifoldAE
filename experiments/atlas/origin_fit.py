@@ -24,8 +24,11 @@ def batch_loss(net, x, t, noise, mode):
     raise ValueError(mode)
 
 
-def fit(name, cfg):
-    _,data,_,_,_ = prepare(name,cfg.data_seed)
+def fit(name, cfg, *, observations=None):
+    if observations is None:
+        _,data,_,_,_ = prepare(name,cfg.data_seed)
+    else:
+        data = observations
     x = data.to(cfg.device).contiguous()
     folder = OUT/cfg.tag/cfg.mode/f's{cfg.seed}'
     dest = folder/f'{name}.pth'

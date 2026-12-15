@@ -29,15 +29,20 @@ class NoCover(ValueError):
     """Every proposed training cover failed a geometric check."""
 
 
-def train(name,cfg,*,data_seed=1,log_root=ROOT/'log',anchors=None,initial=None):
+def train(name,cfg,*,data_seed=1,log_root=ROOT/'log',anchors=None,initial=None,observations=None):
     dest = OUT/cfg.tag/f'{name}.pth'
     if dest.exists():
         return
     dest.parent.mkdir(exist_ok=True,parents=True)
     start = time.time()
-    _,data,_,ts,_ = prepare(name,data_seed)
+    if observations is None:
+        _,data,_,ts,_ = prepare(name,data_seed)
+        d = SYSTEMS[name][0]
+    else:
+        data,ts,d = observations
+        if data.ndim!=2 or data.shape[1]!=64 or d<1:
+            raise ValueError('Expected observations in 64 dimensions and positive intrinsic dimension')
     torch.manual_seed(cfg.seed)
-    d = SYSTEMS[name][0]
     k = cfg.factor*d
     if anchors is not None:
         if cfg.auto:
@@ -143,10 +148,10 @@ def train(name,cfg,*,data_seed=1,log_root=ROOT/'log',anchors=None,initial=None):
     print('DONE',name,round(time.time()-start,1),flush=True)
 
 
-def arguments(argv=None):
+def arguments(argv=None,*,systems=SYSTEMS):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('tag')
-    parser.add_argument('names',nargs='+',choices=SYSTEMS)
+    parser.add_argument('names',nargs='+',choices=systems)
     parser.add_argument('--device',default='cuda')
     parser.add_argument('--factor',type=int,default=2)
     parser.add_argument('--auto', action='store_true', help='Select K by training graph stress')
